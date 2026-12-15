@@ -1,0 +1,31 @@
+:root {
+  --navy: #112b55;
+  --blue: #2f67d9;
+  --surface: #f4f7fb;
+  --ink: #17233c;
+  --muted: #718096;
+  --border: #e7edf5;
+  --app-font: "Open Sans Variable", "Open Sans", sans-serif;
+  color-scheme: light;
+}
+
+html[data-theme="dark"] {
+  --navy: #d7e4ff;
+  --blue: #8ba9ff;
+  --surface: #111827;
+  --ink: #e7edf7;
+  --muted: #a2aec2;
+  --border: #2d394c;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html { font-size: clamp(14px, calc(13px + 0.25vw), 16px); }
+html, body { margin: 0; min-height: 100%; }
+body {
+  color: var(--ink);
+  background: var(--surface);
+  font-family: var(--app-font);
+  font-size: 1rem;
+}
+button, input, textarea, select { font: inherit; font-family: var(--app-font); }

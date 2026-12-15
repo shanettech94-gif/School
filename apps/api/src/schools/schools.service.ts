@@ -1,0 +1,347 @@
+import { BadRequestException, Injectable, NotFoundException, OnModuleInit } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
+import { randomBytes, randomUUID, scryptSync } from "node:crypto";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
+export type SchoolInput = {
+  institutionName: string;
+  institutionType: string;
+  contactName: string;
+  adminEmail: string;
+  adminPassword: string;
+  email: string;
+  phone: string;
+  addressLine1: string;
+  addressLine2: string;
+  country: string;
+  state: string;
+  city: string;
+  postalCode: string;
+  website: string;
+};
+
+export type SchoolDocumentDesign = {
+  template: "classic" | "modern" | "minimal";
+  primaryColor: string;
+  accentColor: string;
+  fontFamily: "Arial" | "Georgia" | "Verdana" | "Courier New";
+  title: string;
+  subtitle: string;
+  footer: string;
+  showLogo: boolean;
+  showSchoolContact: boolean;
+};
+
+export type SchoolDocumentDesigns = {
+  idCard: SchoolDocumentDesign;
+  travelPass: SchoolDocumentDesign;
+  invoice: SchoolDocumentDesign;
+  receipt: SchoolDocumentDesign;
+};
+
+type School = Omit<SchoolInput, "adminPassword" | "adminEmail"> & {
+  id: string;
+  createdAt: string;
+  adminEmail?: string;
+  adminPasswordSalt?: string;
+  adminPasswordHash?: string;
+  logoDataUrl?: string;
+  documentDesigns?: SchoolDocumentDesigns;
+};
+
+export type SchoolAdminAccount = {
+  schoolId: string;
+  schoolName: string;
+  adminName: string;
+  email: string;
+  passwordSalt: string;
+  passwordHash: string;
+};
+
+export type SchoolProfile = {
+  id: string;
+  institutionName: string;
+  institutionType: string;
+  email: string;
+  phone: string;
+  addressLine1: string;
+  addressLine2: string;
+  country: string;
+  state: string;
+  city: string;
+  postalCode: string;
+  website: string;
+  logoDataUrl?: string;
+  documentDesigns?: SchoolDocumentDesigns;
+};
+
+export type SchoolProfileInput = Omit<SchoolProfile, "id" | "postalCode">;
+
+function isSchool(value: unknown): value is School {
+  if (!value || typeof value !== "object") return false;
+  const record = value as Record<string, unknown>;
+  return typeof record.id === "string"
+    && typeof record.createdAt === "string"
+    && typeof record.institutionName === "string"
+    && typeof record.institutionType === "string"
+    && typeof record.contactName === "string"
+    && (record.adminEmail === undefined || typeof record.adminEmail === "string")
+    && (record.adminPasswordSalt === undefined || typeof record.adminPasswordSalt === "string")
+    && (record.adminPasswordHash === undefined || typeof record.adminPasswordHash === "string")
+    && typeof record.email === "string"
+    && typeof record.phone === "string"
+    && typeof record.addressLine1 === "string"
+    && typeof record.addressLine2 === "string"
+    && typeof record.country === "string"
+    && typeof record.state === "string"
+    && typeof record.city === "string"
+    && typeof record.postalCode === "string"
+    && typeof record.website === "string"
+    && (record.logoDataUrl === undefined || typeof record.logoDataUrl === "string")
+    && (record.documentDesigns === undefined || isSchoolDocumentDesigns(record.documentDesigns));
+}
+
+function isSchoolDocumentDesigns(value: unknown): value is SchoolDocumentDesigns {
+  if (!value || typeof value !== "object") return false;
+  const record = value as Record<string, unknown>;
+  return ["idCard", "travelPass", "invoice", "receipt"].every((key) => {
+    const design = record[key];
+    if (!design || typeof design !== "object") return false;
+    const fields = design as Record<string, unknown>;
+    return ["classic", "modern", "minimal"].includes(String(fields.template))
+      && typeof fields.primaryColor === "string" && /^#[\da-f]{6}$/i.test(fields.primaryColor)
+      && typeof fields.accentColor === "string" && /^#[\da-f]{6}$/i.test(fields.accentColor)
+      && ["Arial", "Georgia", "Verdana", "Courier New"].includes(String(fields.fontFamily))
+      && typeof fields.title === "string" && fields.title.length <= 80
+      && typeof fields.subtitle === "string" && fields.subtitle.length <= 120
+      && typeof fields.footer === "string" && fields.footer.length <= 180
+      && typeof fields.showLogo === "boolean"
+      && typeof fields.showSchoolContact === "boolean";
+  });
+}
+
+@Injectable()
+export class SchoolsService implements OnModuleInit {
+  private readonly dataDirectory = join(__dirname, "..", "..", "data");
+  private readonly dataFile = join(this.dataDirectory, "schools.json");
+  private schools: School[] = [];
+  private mutationQueue: Promise<void> = Promise.resolve();
+  private readonly systemAdminEmail: string;
+
+  constructor(config: ConfigService) {
+    this.systemAdminEmail = (config.get<string>("ADMIN_EMAIL") ?? "").trim().toLowerCase();
+  }
+
+  async onModuleInit() {
+    await mkdir(this.dataDirectory, { recursive: true });
+    try {
+      const contents = await readFile(this.dataFile, "utf8");
+      const parsed: unknown = JSON.parse(contents);
+      if (!Array.isArray(parsed) || !parsed.every(isSchool)) {
+        throw new Error(`School data file has an invalid format: ${this.dataFile}`);
+      }
+      this.schools = parsed;
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+        this.schools = [];
+        await this.writeStore([]);
+        return;
+      }
+      throw error;
+    }
+  }
+
+  async create(input: SchoolInput) {
+    this.validateInput(input);
+    let result!: { id: string; institutionName: string; adminEmail: string; createdAt: string };
+    const operation = this.mutationQueue.then(async () => {
+      const adminEmail = input.adminEmail.trim().toLowerCase();
+      if (this.schools.some((school) => school.adminEmail === adminEmail)) {
+        throw new BadRequestException("An account already uses this administrator email");
+      }
+      const { adminPassword, ...schoolInput } = input;
+      const passwordSalt = randomBytes(16).toString("base64url");
+      const school: School = {
+        ...schoolInput,
+        institutionName: input.institutionName.trim(),
+        contactName: input.contactName.trim(),
+        adminEmail,
+        adminPasswordSalt: passwordSalt,
+        adminPasswordHash: scryptSync(adminPassword, passwordSalt, 64).toString("base64url"),
+        email: input.email.trim().toLowerCase(),
+        phone: input.phone.trim(),
+        addressLine1: input.addressLine1.trim(),
+        addressLine2: input.addressLine2.trim(),
+        country: input.country.trim(),
+        state: input.state.trim(),
+        city: input.city.trim(),
+        postalCode: input.postalCode.trim(),
+        website: input.website.trim(),
+        id: `SCH-${randomUUID().slice(0, 8).toUpperCase()}`,
+        createdAt: new Date().toISOString(),
+      };
+      const next = [school, ...this.schools];
+      await this.writeStore(next);
+      this.schools = next;
+      result = {
+        id: school.id,
+        institutionName: school.institutionName,
+        adminEmail,
+        createdAt: school.createdAt,
+      };
+    });
+    this.mutationQueue = operation.then(() => undefined, () => undefined);
+    await operation;
+    return result;
+  }
+
+  findAdminByEmail(email: string): SchoolAdminAccount | undefined {
+    const school = this.schools.find((record) => record.adminEmail === email.trim().toLowerCase()
+      && typeof record.adminPasswordSalt === "string"
+      && typeof record.adminPasswordHash === "string");
+    if (!school || !school.adminPasswordSalt || !school.adminPasswordHash || !school.adminEmail) return undefined;
+    return {
+      schoolId: school.id,
+      schoolName: school.institutionName,
+      adminName: school.contactName,
+      email: school.adminEmail,
+      passwordSalt: school.adminPasswordSalt,
+      passwordHash: school.adminPasswordHash,
+    };
+  }
+
+  findPublicProfile(id: string): SchoolProfile {
+    const school = this.schools.find((record) => record.id === id);
+    if (!school) throw new NotFoundException("School not found");
+    return this.toPublicProfile(school);
+  }
+
+  async updateProfile(id: string, input: SchoolProfileInput) {
+    this.validateProfileInput(input);
+    let result!: SchoolProfile;
+    const operation = this.mutationQueue.then(async () => {
+      const index = this.schools.findIndex((school) => school.id === id);
+      if (index === -1) throw new NotFoundException("School not found");
+      const current = this.schools[index];
+      const updated: School = {
+        ...current,
+        institutionName: input.institutionName.trim(),
+        institutionType: input.institutionType,
+        email: input.email.trim().toLowerCase(),
+        phone: input.phone.trim(),
+        addressLine1: input.addressLine1.trim(),
+        addressLine2: input.addressLine2.trim(),
+        country: input.country.trim(),
+        state: input.state.trim(),
+        city: input.city.trim(),
+        website: input.website.trim(),
+        ...(input.logoDataUrl !== undefined ? { logoDataUrl: input.logoDataUrl || undefined } : {}),
+        ...(input.documentDesigns !== undefined ? { documentDesigns: input.documentDesigns } : {}),
+      };
+      const next = [...this.schools];
+      next[index] = updated;
+      await this.writeStore(next);
+      this.schools = next;
+      result = this.toPublicProfile(updated);
+    });
+    this.mutationQueue = operation.then(() => undefined, () => undefined);
+    await operation;
+    return result;
+  }
+
+  private toPublicProfile(school: School): SchoolProfile {
+    return {
+      id: school.id,
+      institutionName: school.institutionName,
+      institutionType: school.institutionType,
+      email: school.email,
+      phone: school.phone,
+      addressLine1: school.addressLine1,
+      addressLine2: school.addressLine2,
+      country: school.country,
+      state: school.state,
+      city: school.city,
+      postalCode: school.postalCode,
+      website: school.website,
+      ...(school.logoDataUrl ? { logoDataUrl: school.logoDataUrl } : {}),
+      ...(school.documentDesigns ? { documentDesigns: school.documentDesigns } : {}),
+    };
+  }
+
+  private validateProfileInput(input: SchoolProfileInput) {
+    if (!input || typeof input !== "object") throw new BadRequestException("School details are required");
+    const requiredFields: Array<keyof SchoolProfileInput> = [
+      "institutionName", "institutionType", "email", "phone", "addressLine1", "country", "state", "city",
+    ];
+    for (const field of requiredFields) {
+      if (typeof input[field] !== "string" || !input[field].trim()) {
+        throw new BadRequestException(`${field} is required`);
+      }
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email)) {
+      throw new BadRequestException("Enter a valid contact email address");
+    }
+    if (!["School", "College", "Other education institution"].includes(input.institutionType)) {
+      throw new BadRequestException("Choose a valid institution type");
+    }
+    if (typeof input.addressLine2 !== "string" || typeof input.website !== "string") {
+      throw new BadRequestException("Optional school details must be text");
+    }
+    if (input.logoDataUrl !== undefined && input.logoDataUrl !== "") {
+      if (typeof input.logoDataUrl !== "string" || input.logoDataUrl.length > 1_000_000) {
+        throw new BadRequestException("School logo must be a PNG or JPEG under 750 KB");
+      }
+      const match = /^data:image\/(png|jpeg);base64,([A-Za-z0-9+/]+={0,2})$/.exec(input.logoDataUrl);
+      if (!match) throw new BadRequestException("School logo must be a PNG or JPEG image");
+      const imageBytes = Buffer.from(match[2], "base64");
+      const isPng = match[1] === "png"
+        && imageBytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+      const isJpeg = match[1] === "jpeg"
+        && imageBytes[0] === 255
+        && imageBytes[1] === 216
+        && imageBytes[2] === 255;
+      if (!isPng && !isJpeg) throw new BadRequestException("School logo image data is invalid");
+    }
+    if (input.documentDesigns !== undefined && !isSchoolDocumentDesigns(input.documentDesigns)) {
+      throw new BadRequestException("Document design settings are invalid");
+    }
+  }
+
+  private validateInput(input: SchoolInput) {
+    if (!input || typeof input !== "object") throw new BadRequestException("Institution details are required");
+    const requiredFields: Array<keyof SchoolInput> = [
+      "institutionName", "institutionType", "contactName", "adminEmail", "adminPassword", "email", "phone",
+      "addressLine1", "country", "state", "city", "postalCode",
+    ];
+    for (const field of requiredFields) {
+      if (typeof input[field] !== "string" || !input[field].trim()) {
+        throw new BadRequestException(`${field} is required`);
+      }
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email)) {
+      throw new BadRequestException("Enter a valid contact email address");
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.adminEmail)) {
+      throw new BadRequestException("Enter a valid administrator login email");
+    }
+    if (input.adminEmail.trim().toLowerCase() === this.systemAdminEmail) {
+      throw new BadRequestException("Choose a different email from the Nexalys Edu Core system administrator");
+    }
+    if (input.adminPassword.length < 12 || input.adminPassword.length > 128) {
+      throw new BadRequestException("Administrator password must be between 12 and 128 characters");
+    }
+    if (!["School", "College", "University", "Training institute", "Other"].includes(input.institutionType)) {
+      throw new BadRequestException("Choose a valid institution type");
+    }
+    for (const field of ["addressLine2", "website"] as const) {
+      if (typeof input[field] !== "string") throw new BadRequestException(`${field} must be text`);
+    }
+  }
+
+  private async writeStore(schools: School[]) {
+    const temporaryFile = join(this.dataDirectory, `schools-${randomUUID()}.tmp`);
+    await writeFile(temporaryFile, `${JSON.stringify(schools, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
+    await rename(temporaryFile, this.dataFile);
+  }
+}

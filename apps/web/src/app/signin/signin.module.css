@@ -1,0 +1,37 @@
+.page { min-height:100vh; display:grid; grid-template-columns:minmax(320px,.9fr) 1.1fr; background:#fff; font-family:var(--app-font); }
+.brandPanel { min-height:100vh; position:relative; display:flex; flex-direction:column; padding:38px clamp(28px,6vw,88px); overflow:hidden; color:#fff; background:radial-gradient(ellipse at 82% 18%,rgba(137,112,255,.55),transparent 36%),radial-gradient(ellipse at 15% 85%,rgba(34,180,167,.3),transparent 35%),linear-gradient(145deg,#102b58 0%,#183d79 54%,#263d82 100%); }
+.brandPanel::after { content:""; position:absolute; width:440px;height:440px;right:-190px;bottom:-180px;border:1px solid rgba(255,255,255,.12);border-radius:50%;box-shadow:0 0 0 42px rgba(255,255,255,.025),0 0 0 84px rgba(255,255,255,.025);pointer-events:none; }
+.brand { display:flex;align-items:center;gap:11px;position:relative;z-index:1 }.brandLogo { width:210px;height:auto }.brand strong,.brand span { display:block }.brand strong { font-size:17px;letter-spacing:.2px }.brand span { margin-top:3px;color:#c3d1ef;font-size:10px }
+.brandMessage { max-width:490px;margin:auto 0;position:relative;z-index:1;padding:80px 0 }.eyebrow { color:#7186dc;font-size:10px;font-weight:800;letter-spacing:1.6px }.brandMessage .eyebrow { color:#b8c5ff }.brandMessage h1 { max-width:440px;margin:18px 0;font-size:clamp(34px,4vw,54px);line-height:1.12;letter-spacing:-1.4px }.brandMessage p { max-width:410px;margin:0;color:#d0dcf1;font-size:15px;line-height:1.8 }
+.panelFooter { display:flex;align-items:center;gap:9px;position:relative;z-index:1;color:#c5d3ec;font-size:11px }.panelFooter svg { color:#80d9bd }
+.formPanel { min-height:100vh;position:relative;display:flex;flex-direction:column;justify-content:center;align-items:center;padding:40px 24px 24px;background:radial-gradient(ellipse at 90% 8%,#f0f3ff 0%,transparent 35%),#fff }
+.signInCard { width:min(100%,390px);padding:24px 0 }.signInCard > .eyebrow { display:block;margin-bottom:12px }.signInCard h2 { margin:0;color:#17233c;font-size:clamp(24px,2.4vw,30px);letter-spacing:-.7px }.subtitle { margin:9px 0 28px;color:#748097;font-size:13px;line-height:1.6 }
+.signInCard form { display:flex;flex-direction:column }.signInCard label { margin:0 0 7px;color:#32415c;font-size:12px;font-weight:700 }.signInCard form > input,.passwordField input { width:100%;height:48px;margin-bottom:19px;border:1px solid #dfe5ef;border-radius:9px;background:#fff;padding:0 13px;color:#17233c;font-size:13px;outline:none;transition:border-color .15s,box-shadow .15s }.signInCard input:focus { border-color:#6078de;box-shadow:0 0 0 3px rgba(96,120,222,.12) }.signInCard input::placeholder { color:#a0a9b8 }
+.passwordField { position:relative }.passwordField input { padding-right:46px }.passwordField button { position:absolute;right:5px;top:3px;width:40px;height:40px;border:0;border-radius:7px;background:transparent;color:#8994a8;display:grid;place-items:center;cursor:pointer }.passwordField button:hover { color:#485fba;background:#f4f6fb }
+.submitButton { height:48px;margin-top:3px;border:0;border-radius:9px;background:linear-gradient(100deg,#4267e9,#715add);box-shadow:0 8px 18px rgba(75,93,207,.2);color:#fff;font-size:13px;font-weight:700;display:flex;align-items:center;justify-content:center;gap:10px;cursor:pointer;transition:transform .15s,box-shadow .15s }.submitButton:hover { transform:translateY(-1px);box-shadow:0 11px 22px rgba(75,93,207,.28) }
+.demoNotice { margin:18px 0 0;padding:11px 12px;border:1px solid #dfe8f7;border-radius:8px;background:#f6f9ff;color:#61708c;font-size:10px;line-height:1.6 }
+.registerPrompt { margin-top:22px;text-align:center;color:#768198;font-size:12px }.registerPrompt a { margin-left:4px;color:#4e63c7;font-weight:700;text-decoration:none }.registerPrompt a:hover { text-decoration:underline }
+.errorMessage { margin:0 0 12px;color:#bd3544;font-size:12px;line-height:1.5 }
+.submitButton:disabled { opacity:.72;cursor:wait;transform:none }
+.copyright { color:#a0a8b7;font-size:10px }
+.mobileBrand { display:none }
+@media (max-width:900px) and (min-width:761px) { .brandLogo { width:164px; } }
+@media (max-width:760px) { .page { display:block;background:linear-gradient(145deg,#102b58,#263d82);padding:24px 16px; }.brandPanel { display:none }.formPanel { min-height:calc(100vh - 48px);border-radius:18px;padding:26px 22px 18px }.signInCard { padding:8px 0 26px }.mobileBrand { display:flex;align-items:center;gap:9px;margin-bottom:34px;color:#17233c }.mobileBrand .brandLogo { width:150px }.mobileBrand strong { font-size:15px }.signInCard > .eyebrow { font-size:9px }.signInCard h2 { font-size:clamp(23px,6vw,28px) }.subtitle { margin-bottom:24px }.copyright { font-size:9px } }
+.themeTogglePosition { position:absolute;top:18px;right:18px; }
+:global(html[data-theme="dark"]) .page { background:#0d1420; }
+:global(html[data-theme="dark"]) .formPanel { background:radial-gradient(ellipse at 90% 8%,#1b2940 0%,transparent 38%),#141e2d; }
+:global(html[data-theme="dark"]) .signInCard h2 { color:#edf2fa; }
+:global(html[data-theme="dark"]) .subtitle { color:#aab6c9; }
+:global(html[data-theme="dark"]) .signInCard label { color:#d5deeb; }
+:global(html[data-theme="dark"]) .signInCard form > input,
+:global(html[data-theme="dark"]) .passwordField input { border-color:#39475c;background:#1c293a;color:#edf2fa; }
+:global(html[data-theme="dark"]) .signInCard input::placeholder { color:#8998ae; }
+:global(html[data-theme="dark"]) .passwordField button { color:#aab6c9; }
+:global(html[data-theme="dark"]) .passwordField button:hover { color:#c3d0ff;background:#29374b; }
+:global(html[data-theme="dark"]) .signInCard > .eyebrow { color:#a9b7ff; }
+:global(html[data-theme="dark"]) .demoNotice { border-color:#34445c;background:#1b293c;color:#b9c5d8; }
+:global(html[data-theme="dark"]) .registerPrompt { color:#aab6c9; }
+:global(html[data-theme="dark"]) .registerPrompt a { color:#aebdff; }
+:global(html[data-theme="dark"]) .copyright { color:#8897ac; }
+:global(html[data-theme="dark"]) .mobileBrand { color:#edf2fa; }
+@media (max-width:760px) { .themeTogglePosition { top:12px;right:12px; } }

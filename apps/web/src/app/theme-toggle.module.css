@@ -1,0 +1,30 @@
+.button {
+  width: 38px;
+  height: 38px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 1px solid #dfe5ef;
+  border-radius: 9px;
+  background: #fff;
+  color: #53627a;
+  cursor: pointer;
+  transition: background .15s, border-color .15s, color .15s, transform .15s;
+}
+
+.button:hover {
+  transform: translateY(-1px);
+  border-color: #9cabe0;
+  color: #4267e9;
+}
+
+:global(html[data-theme="dark"]) .button {
+  border-color: #39475c;
+  background: #202c3d;
+  color: #e6c876;
+}
+
+:global(html[data-theme="dark"]) .button:hover {
+  border-color: #65779a;
+  color: #ffe19a;
+}

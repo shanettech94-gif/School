@@ -1,0 +1,15 @@
+node_modules/
+.next/
+apps/web/.next/
+apps/api/dist/
+apps/api/data/
+**/.env
+!.env.example
+*.tsbuildinfo
+
+# Logs, local env files, test output
+*.log
+.env.local
+.env.*.local
+coverage/
+

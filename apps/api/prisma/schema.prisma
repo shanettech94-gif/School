@@ -1,0 +1,164 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Student {
+  id                  String   @id
+  schoolId            String?
+  name                String
+  admissionNo         String
+  /// trimmed + lower-cased admissionNo, used to enforce case-insensitive uniqueness per school
+  admissionNoKey      String
+  status              String   @default("Active")
+  firstName           String   @default("")
+  middleName          String   @default("")
+  lastName            String   @default("")
+  dateOfBirth         String   @default("")
+  motherName          String   @default("")
+  fatherName          String   @default("")
+  portalGuardianName  String   @default("")
+  guardianPhone       String   @default("")
+  guardianIsOther     Boolean  @default(false)
+  guardianName        String   @default("")
+  addressLine1        String   @default("")
+  addressLine2        String   @default("")
+  country             String   @default("")
+  state               String   @default("")
+  city                String   @default("")
+  pinCode             String   @default("")
+  course              String   @default("")
+  division            String   @default("")
+  lastCompletedCourse String   @default("")
+  lastSchoolName      String   @default("")
+  lastSchoolAddress   String   @default("")
+  syllabus            String   @default("")
+  phone               String   @default("")
+  emergencyPhone      String   @default("")
+  bloodGroup          String   @default("")
+  hasDisability       Boolean  @default(false)
+  disabilityDetails   String   @default("")
+  photoDataUrl        String   @default("")
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@unique([schoolId, admissionNoKey])
+  @@index([schoolId, createdAt])
+  @@index([schoolId, course, division, status])
+  @@index([schoolId, course, division, name])
+  @@map("students")
+}
+
+/// Student and parent portal logins. Only scrypt hashes of passwords are stored.
+model PortalAccount {
+  id                 String    @id
+  schoolId           String
+  /// "student" or "parent"
+  role               String
+  name               String
+  username           String
+  /// trimmed + lower-cased username, used for sign-in lookups and uniqueness
+  usernameKey        String    @unique
+  /// student accounts: the student this login belongs to
+  studentId          String?
+  /// parent accounts: digits-only guardian mobile number (one parent account per number per school)
+  guardianPhone      String?
+  passwordSalt       String
+  passwordHash       String
+  /// "Active" or "Inactive"
+  status             String
+  mustChangePassword Boolean   @default(true)
+  /// bumped on every password or status change, which invalidates existing sessions
+  authVersion        Int       @default(1)
+  createdAt          DateTime  @default(now())
+  lastLoginAt        DateTime?
+
+  linkedStudents ParentStudentLink[]
+
+  @@unique([schoolId, studentId])
+  @@unique([schoolId, guardianPhone])
+  @@index([schoolId, name])
+  @@map("portal_accounts")
+}
+
+/// Which students a parent portal account can see, in the order they were linked.
+model ParentStudentLink {
+  parentAccountId String
+  studentId       String
+  linkedAt        DateTime      @default(now())
+  parent          PortalAccount @relation(fields: [parentAccountId], references: [id], onDelete: Cascade)
+
+  @@id([parentAccountId, studentId])
+  @@index([studentId])
+  @@map("parent_student_links")
+}
+
+/// A fee invoice for one student. Dates are "YYYY-MM-DD" text, as the API sends them.
+model Fee {
+  id           String       @id
+  schoolId     String?
+  studentId    String
+  /// Tuition | Admission | Transport | Examination | Library | Other
+  category     String
+  description  String
+  academicYear String
+  term         String
+  amount       Decimal      @db.Decimal(14, 2)
+  /// running total of payments, kept in step with fee_payments inside the payment transaction
+  paidAmount   Decimal      @default(0) @db.Decimal(14, 2)
+  dueDate      String
+  /// Transport fees only: the period the fee covers
+  validFrom    String?
+  validTo      String?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  payments     FeePayment[]
+
+  @@index([schoolId, dueDate])
+  @@index([schoolId, studentId])
+  @@index([schoolId, category, studentId])
+  @@map("fees")
+}
+
+model FeePayment {
+  id        String   @id
+  feeId     String
+  /// copied from the fee so school-wide payment totals need no join
+  schoolId  String?
+  amount    Decimal  @db.Decimal(14, 2)
+  paidAt    String
+  /// Cash | Bank transfer | Card | Online | Cheque
+  method    String
+  reference String   @default("")
+  createdAt DateTime @default(now())
+  fee       Fee      @relation(fields: [feeId], references: [id], onDelete: Cascade)
+
+  @@index([feeId, createdAt])
+  @@index([schoolId, paidAt])
+  @@map("fee_payments")
+}
+
+/// One student's attendance mark for one day, saved by the class teacher.
+model AttendanceRecord {
+  id         String   @id
+  schoolId   String
+  teacherId  String
+  studentId  String
+  courseName String
+  division   String
+  /// "YYYY-MM-DD"
+  date       String
+  /// Present | Absent | Sick Leave | Leave
+  status     String
+  comment    String   @default("")
+  updatedAt  DateTime @default(now())
+
+  @@unique([schoolId, courseName, division, date, studentId])
+  @@index([schoolId, date, status])
+  @@index([schoolId, studentId, date])
+  @@map("attendance_records")
+}
