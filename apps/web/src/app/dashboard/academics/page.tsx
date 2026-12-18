@@ -1,5 +1,6 @@
 "use client";
 
+import { readJson } from "@/lib/api";
 import {
   ArrowLeft,
   BookOpen,
@@ -172,7 +173,7 @@ export default function AcademicsPage() {
       router.replace("/signin");
       throw new Error("Session expired. Please sign in again.");
     }
-    const result = await response.json();
+    const result = await readJson(response);
     if (!response.ok) {
       const message = isRecord(result) && typeof result.message === "string" ? result.message : "The request could not be completed.";
       throw new Error(message);
@@ -334,6 +335,11 @@ export default function AcademicsPage() {
     });
     setModal("timetable");
   }
+
+  // An exam must fall inside its term, or inside its academic year when no term is chosen (same rule as the Examinations page).
+  const examYear = data.years.find((year) => year.id === examForm.academicYearId);
+  const examTerm = data.terms.find((term) => term.id === examForm.termId);
+  const examDateLimits = { min: examTerm?.startDate ?? examYear?.startDate, max: examTerm?.endDate ?? examYear?.endDate };
 
   function newExam() {
     setEditingId("");
@@ -529,6 +535,7 @@ export default function AcademicsPage() {
 
           {tab === "exams" && (
             <section className={styles.card}>
+              <p className={styles.emptyState}>Exams are the same records as on the <a href="/dashboard/examinations">Examinations page</a>, which also shows their status and timetable.</p>
               <div className={styles.tableHead}><span>Exam</span><span>Class / subject</span><span>Date & time</span><span>Marks / venue</span><span>Actions</span></div>
               {[...filteredExams].sort((a, b) => a.examDate.localeCompare(b.examDate) || a.startTime.localeCompare(b.startTime)).map((exam) => <div className={styles.tableRow} key={exam.id}>
                 <div><strong>{exam.title}</strong><small>{exam.examType}</small></div>
@@ -601,7 +608,7 @@ export default function AcademicsPage() {
               </select></label>
               {examForm.courseName && !(courses.find((course) => course.name === examForm.courseName)?.divisions?.length) && <div className={`${styles.divisionNotice} ${styles.formWide}`}><span>Add divisions to this class before scheduling exams.</span><button type="button" onClick={() => router.push("/dashboard/courses")}>Manage class divisions</button></div>}
               <label>Subject<select required value={examForm.subjectId} onChange={(event) => setExamForm({ ...examForm, subjectId: event.target.value })}><option value="">Select subject</option>{data.subjects.filter((subject) => subject.courseName === examForm.courseName && (!subject.division || subject.division === examForm.division)).map((subject) => <option key={subject.id} value={subject.id}>{subject.name}</option>)}</select></label>
-              <label>Exam date<input type="date" required value={examForm.examDate} onChange={(event) => setExamForm({ ...examForm, examDate: event.target.value })} /></label>
+              <label>Exam date<input type="date" required min={examDateLimits.min} max={examDateLimits.max} value={examForm.examDate} onChange={(event) => setExamForm({ ...examForm, examDate: event.target.value })} /></label>
               <label>Start time<input type="time" required value={examForm.startTime} onChange={(event) => setExamForm({ ...examForm, startTime: event.target.value })} /></label>
               <label>End time<input type="time" required min={examForm.startTime} value={examForm.endTime} onChange={(event) => setExamForm({ ...examForm, endTime: event.target.value })} /></label>
               <label>Maximum marks<input type="number" min={1} max={10000} required value={examForm.maxMarks} onChange={(event) => setExamForm({ ...examForm, maxMarks: Number(event.target.value) })} /></label>
