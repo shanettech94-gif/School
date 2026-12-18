@@ -44,6 +44,10 @@ const students = {
     .filter((student) => ids.includes(student.id))
     .map((student) => ({ ...student, course: "Grade 8", division: "A", status: "Active" }))),
   findClassRoster: jest.fn(async () => roster),
+  findIdsMatching: jest.fn(async (_schoolId: string, filter: { search?: string; course?: string; division?: string }) => roster
+    .filter((student) => (filter.course === undefined || filter.course === "Grade 8") && (filter.division === undefined || filter.division === "A"))
+    .filter((student) => !filter.search || `${student.name} ${student.admissionNo}`.toLowerCase().includes(filter.search.toLowerCase()))
+    .map((student) => student.id)),
 } as unknown as StudentsService;
 
 const teacher: AuthIdentity = {
@@ -125,6 +129,32 @@ describeWithDatabase("FeesService and AttendanceService (PostgreSQL)", () => {
     const summary = await fees.getDashboardSummary("SCH-1", { month: "2026-11", fromDate: "2026-11-01", toDate: "2026-11-30", recentLimit: 5 });
     expect(summary).toEqual({ collected: 300, recentPayments: [{ amount: 300, paidAt: "2026-11-20", studentName: "Student One" }] });
     expect(await fees.findForStudent("STU-2", "SCH-1")).toEqual([]);
+  });
+
+  it("pages a month's invoices with filters and totals them in the database", async () => {
+    const one = await fees.create({ ...tuition, amount: 100, dueDate: "2026-12-05" }, "SCH-1");
+    const two = await fees.create({ ...tuition, studentId: "STU-2", category: "Library", description: "Library card", amount: 50, dueDate: "2026-12-20" }, "SCH-1");
+    await fees.create({ ...tuition, amount: 70, dueDate: "2027-01-05" }, "SCH-1");
+    await fees.recordPayment(one.id, { amount: 40, paidAt: "2026-12-06", method: "Cash" }, "SCH-1");
+    await fees.recordPayment(two.id, { amount: 50, paidAt: "2026-12-11", method: "Cash" }, "SCH-1");
+
+    const page = { month: "2026-12", page: 1, pageSize: 1 };
+    const first = await fees.findPage("SCH-1", page);
+    expect(first).toMatchObject({ total: 2, page: 1, pageSize: 1 });
+    expect(first.items.map((fee) => fee.id)).toEqual([one.id]);
+    expect((await fees.findPage("SCH-1", { ...page, page: 2 })).items.map((fee) => fee.id)).toEqual([two.id]);
+    expect((await fees.findPage("SCH-1", { ...page, pageSize: 10, status: "paid" })).items.map((fee) => fee.id)).toEqual([two.id]);
+    expect((await fees.findPage("SCH-1", { ...page, pageSize: 10, status: "partial" })).items.map((fee) => fee.id)).toEqual([one.id]);
+    expect((await fees.findPage("SCH-1", { ...page, pageSize: 10, status: "unpaid" })).total).toBe(0);
+    expect((await fees.findPage("SCH-1", { ...page, pageSize: 10, search: "student two" })).items.map((fee) => fee.id)).toEqual([two.id]);
+    expect((await fees.findPage("SCH-1", { ...page, pageSize: 10, search: "library" })).items.map((fee) => fee.id)).toEqual([two.id]);
+    expect((await fees.findPage("SCH-1", { ...page, pageSize: 10, className: "Grade 9" })).total).toBe(0);
+    expect((await fees.findPage("SCH-2", { ...page, pageSize: 10 })).total).toBe(0);
+
+    expect(await fees.getMonthSummary("SCH-1", "2026-12", "2026-12-31")).toEqual({ billed: 150, collected: 90, outstanding: 60, overdue: 1 });
+    const receipts = await fees.findReceiptHistory("SCH-1", { page: 1, pageSize: 10 });
+    expect(receipts.items.map((item) => [item.fee.id, item.payment.amount])).toEqual([[two.id, 50], [one.id, 40]]);
+    expect((await fees.findInvoiceHistory("SCH-1", { page: 1, pageSize: 2 })).total).toBe(3);
   });
 
   it("saves a class register, replaces it on re-save, and reports it", async () => {

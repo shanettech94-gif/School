@@ -495,10 +495,43 @@ async function printPaymentReceiptPdf(fee: Fee, payment: FeePayment, schoolProfi
   (await createPaymentReceiptPdf(fee, payment, schoolProfile)).print();
 }
 
+const LEDGER_PAGE_SIZE = 25;
+const HISTORY_PAGE_SIZE = 10;
+
+/** Previous / next buttons for a paged list. */
+function Pager({ page, total, pageSize, onPage }: { page: number; total: number; pageSize: number; onPage: (page: number) => void }) {
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  if (pages <= 1) return null;
+  return (
+    <span className={styles.pager}>
+      <button type="button" className={styles.historyButton} disabled={page <= 1} onClick={() => onPage(page - 1)}>Previous</button>
+      <span>Page {page} of {pages}</span>
+      <button type="button" className={styles.historyButton} disabled={page >= pages} onClick={() => onPage(page + 1)}>Next</button>
+    </span>
+  );
+}
+
 export default function FeesPage() {
   const router = useRouter();
-  const [students, setStudents] = useState<Student[]>([]);
+  // The ledger shows one page of the chosen month at a time; filters and totals are worked out by the API.
   const [fees, setFees] = useState<Fee[]>([]);
+  const [feeTotal, setFeeTotal] = useState(0);
+  const [feePage, setFeePage] = useState(1);
+  const [stats, setStats] = useState({ billed: 0, collected: 0, outstanding: 0, overdue: 0 });
+  const [invoiceHistory, setInvoiceHistory] = useState<Fee[]>([]);
+  const [receiptHistory, setReceiptHistory] = useState<Array<{ fee: Fee; payment: FeePayment }>>([]);
+  const [historyTotals, setHistoryTotals] = useState({ invoices: 0, receipts: 0 });
+  const [historyPage, setHistoryPage] = useState(1);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [classOptions, setClassOptions] = useState<Array<{ value: string; label: string }>>([]);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [exporting, setExporting] = useState(false);
+  // The invoice form's student picker searches as you type instead of loading every student.
+  const [studentQuery, setStudentQuery] = useState("");
+  const [studentOptions, setStudentOptions] = useState<Student[]>([]);
+  const [studentSearching, setStudentSearching] = useState(false);
+  const [pickedStudent, setPickedStudent] = useState<Student | null>(null);
   const [ready, setReady] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -517,6 +550,7 @@ export default function FeesPage() {
   });
   const [expandedFee, setExpandedFee] = useState<string | null>(null);
   const [recentInvoiceId, setRecentInvoiceId] = useState<string | null>(null);
+  const [recentInvoiceMonth, setRecentInvoiceMonth] = useState("");
   const [historyTab, setHistoryTab] = useState<"invoices" | "receipts">("invoices");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -579,32 +613,64 @@ export default function FeesPage() {
     }
   }
 
-  const loadRecords = useCallback(async (token: string, signal?: AbortSignal) => {
-    const [studentsResponse, feesResponse] = await Promise.all([
-      fetch("http://localhost:3008/api/students", { headers: { Authorization: `Bearer ${token}` }, signal }),
-      fetch("http://localhost:3008/api/fees", { headers: { Authorization: `Bearer ${token}` }, signal }),
-    ]);
-    if (studentsResponse.status === 401 || feesResponse.status === 401) {
+  /** GET from the API with the admin token; signs out on 401. */
+  const apiGet = useCallback(async <T,>(path: string, fallback: string, signal?: AbortSignal): Promise<T> => {
+    const token = getToken();
+    if (!token) {
       expireSession();
       throw new Error("Your session expired. Please sign in again.");
     }
-    const studentsResult: unknown = await readJson(studentsResponse);
-    const feesResult: unknown = await readJson(feesResponse);
-    if (!studentsResponse.ok) throw new Error(errorMessage(studentsResult, "Could not load students."));
-    if (!feesResponse.ok) throw new Error(errorMessage(feesResult, "Could not load fee records."));
-    setStudents(studentsResult as Student[]);
-    setFees(feesResult as Fee[]);
+    const response = await fetch(`http://localhost:3008/api${path}`, { headers: { Authorization: `Bearer ${token}` }, signal });
+    if (response.status === 401) {
+      expireSession();
+      throw new Error("Your session expired. Please sign in again.");
+    }
+    const result: unknown = await readJson(response);
+    if (!response.ok) throw new Error(errorMessage(result, fallback));
+    return result as T;
   }, [expireSession]);
 
+  const filterParams = useCallback((page: number, pageSize: number) => {
+    const params = new URLSearchParams({ month, page: String(page), pageSize: String(pageSize) });
+    if (debouncedSearch.trim()) params.set("search", debouncedSearch.trim());
+    if (classFilter !== "all") {
+      const [className, division] = classFilter.split("::");
+      params.set("className", className);
+      params.set("division", division ?? "");
+    }
+    if (statusFilter !== "all") params.set("status", statusFilter);
+    return params;
+  }, [month, debouncedSearch, classFilter, statusFilter]);
+
   useEffect(() => {
-    const token = getToken();
-    if (!token) {
+    if (!getToken()) {
       router.replace("/signin");
       return;
     }
-    const controller = new AbortController();
     setReady(true);
-    loadRecords(token, controller.signal)
+    apiGet<Array<{ name: string; divisions?: string[] }>>("/courses", "Could not load classes.")
+      .then((courses) => setClassOptions(courses.flatMap((course) => (course.divisions?.length ? course.divisions : [""])
+        .map((division) => ({ value: `${course.name}::${division}`, label: division ? `${course.name} · ${division}` : course.name })))))
+      .catch((loadError: unknown) => setError(loadError instanceof Error ? loadError.message : "Could not load classes."));
+  }, [apiGet, router]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(search), 300);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  // A new filter starts again from the first page.
+  useEffect(() => setFeePage(1), [month, debouncedSearch, classFilter, statusFilter]);
+
+  useEffect(() => {
+    if (!ready) return;
+    const controller = new AbortController();
+    setLoading(true);
+    apiGet<{ items: Fee[]; total: number }>(`/fees/page?${filterParams(feePage, LEDGER_PAGE_SIZE)}`, "Could not load fee records.", controller.signal)
+      .then((result) => {
+        setFees(result.items);
+        setFeeTotal(result.total);
+      })
       .catch((loadError: unknown) => {
         if (!controller.signal.aborted) setError(loadError instanceof Error ? loadError.message : "Could not load fee records.");
       })
@@ -612,36 +678,72 @@ export default function FeesPage() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [loadRecords, router]);
+  }, [ready, apiGet, filterParams, feePage, reloadKey]);
 
-  const classes = useMemo(() => [...new Set(students
-    .map((student) => [student.course, student.division].filter(Boolean).join(" · "))
-    .filter(Boolean))].sort((a, b) => a.localeCompare(b)), [students]);
+  useEffect(() => {
+    if (!ready) return;
+    const controller = new AbortController();
+    apiGet<typeof stats>(`/fees/summary?month=${month}&today=${localDateValue()}`, "Could not load fee totals.", controller.signal)
+      .then(setStats)
+      .catch((loadError: unknown) => {
+        if (!controller.signal.aborted) setError(loadError instanceof Error ? loadError.message : "Could not load fee totals.");
+      });
+    return () => controller.abort();
+  }, [ready, apiGet, month, reloadKey]);
 
-  const monthFees = useMemo(() => fees.filter((fee) => fee.dueDate.startsWith(month)), [fees, month]);
-  const stats = useMemo(() => ({
-    billed: monthFees.reduce((sum, fee) => sum + fee.amount, 0),
-    collected: fees.reduce((sum, fee) => sum + fee.payments
-      .filter((payment) => payment.paidAt.startsWith(month))
-      .reduce((paymentSum, payment) => paymentSum + payment.amount, 0), 0),
-    outstanding: monthFees.reduce((sum, fee) => sum + fee.balance, 0),
-    overdue: fees.filter((fee) => fee.balance > 0 && fee.dueDate < localDateValue()).length,
-  }), [fees, monthFees, month]);
+  useEffect(() => setHistoryPage(1), [historyTab]);
 
-  const visibleFees = useMemo(() => fees.filter((fee) => {
-    const student = fee.student;
-    const matchesSearch = `${fee.id} ${fee.description} ${fee.category} ${student?.name ?? ""} ${student?.admissionNo ?? ""}`
-      .toLowerCase().includes(search.trim().toLowerCase());
-    const studentClass = student ? [student.course, student.division].filter(Boolean).join(" · ") : "";
-    const matchesClass = classFilter === "all" || studentClass === classFilter;
-    const matchesStatus = statusFilter === "all" || fee.status.toLowerCase() === statusFilter;
-    return fee.dueDate.startsWith(month) && matchesSearch && matchesClass && matchesStatus;
-  }), [fees, month, search, classFilter, statusFilter]);
-  const invoiceHistory = useMemo(() => [...fees].sort((left, right) => right.createdAt.localeCompare(left.createdAt)), [fees]);
-  const receiptHistory = useMemo(() => fees
-    .flatMap((fee) => fee.payments.map((payment) => ({ fee, payment })))
-    .sort((left, right) => right.payment.paidAt.localeCompare(left.payment.paidAt)
-      || right.payment.id.localeCompare(left.payment.id)), [fees]);
+  useEffect(() => {
+    if (!ready) return;
+    const controller = new AbortController();
+    setHistoryLoading(true);
+    const paging = (kind: "invoices" | "receipts") => `/fees/history?kind=${kind}&page=${historyTab === kind ? historyPage : 1}&pageSize=${historyTab === kind ? HISTORY_PAGE_SIZE : 1}`;
+    Promise.all([
+      apiGet<{ items: Fee[]; total: number }>(paging("invoices"), "Could not load invoice history.", controller.signal),
+      apiGet<{ items: Array<{ fee: Fee; payment: FeePayment }>; total: number }>(paging("receipts"), "Could not load receipt history.", controller.signal),
+    ])
+      .then(([invoices, receipts]) => {
+        if (historyTab === "invoices") setInvoiceHistory(invoices.items);
+        else setReceiptHistory(receipts.items);
+        setHistoryTotals({ invoices: invoices.total, receipts: receipts.total });
+      })
+      .catch((loadError: unknown) => {
+        if (!controller.signal.aborted) setError(loadError instanceof Error ? loadError.message : "Could not load document history.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setHistoryLoading(false);
+      });
+    return () => controller.abort();
+  }, [ready, apiGet, historyTab, historyPage, reloadKey]);
+
+  // Student picker: up to 20 matches for what was typed, loaded while the invoice form is open.
+  useEffect(() => {
+    if (!feeModal) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setStudentSearching(true);
+      const params = new URLSearchParams({ page: "1", pageSize: "20", search: studentQuery.trim() });
+      apiGet<{ items: Student[] }>(`/students?${params}`, "Could not search students.", controller.signal)
+        .then((result) => setStudentOptions(result.items))
+        .catch((searchError: unknown) => {
+          if (!controller.signal.aborted) setError(searchError instanceof Error ? searchError.message : "Could not search students.");
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setStudentSearching(false);
+        });
+    }, 250);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [feeModal, studentQuery, apiGet]);
+
+  /** An invoice by ID, for the "Download invoice PDF" button after creating one on another page or month. */
+  async function findFee(id: string, dueMonth: string) {
+    const params = new URLSearchParams({ month: dueMonth, page: "1", pageSize: "5", search: id });
+    const result = await apiGet<{ items: Fee[] }>(`/fees/page?${params}`, "Could not load the invoice.");
+    return result.items.find((fee) => fee.id === id);
+  }
 
   async function submitFee(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -668,11 +770,12 @@ export default function FeesPage() {
       if (!result || typeof result !== "object" || !("id" in result) || typeof result.id !== "string") {
         throw new Error("The invoice was created, but its download details were not returned.");
       }
-      await loadRecords(token);
       setFeeModal(false);
       setFeeForm(emptyFeeForm());
       setMonth(feeForm.dueDate.slice(0, 7));
       setRecentInvoiceId(result.id);
+      setRecentInvoiceMonth(feeForm.dueDate.slice(0, 7));
+      setReloadKey((key) => key + 1);
       setNotice("Fee invoice created and linked to the student.");
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Could not create the fee invoice.");
@@ -730,6 +833,7 @@ export default function FeesPage() {
       };
       setFees((current) => current.map((fee) => fee.id === updatedFee.id ? updatedFee : fee));
       setPaymentFee(null);
+      setReloadKey((key) => key + 1);
       try {
         await downloadPaymentReceiptPdf(updatedFee, savedPayment, await loadSchoolProfile());
         setNotice("Payment recorded successfully. The PDF receipt has been downloaded.");
@@ -744,7 +848,22 @@ export default function FeesPage() {
     }
   }
 
-  function exportFees() {
+  async function exportFees() {
+    setExporting(true);
+    setError("");
+    let allFees: Fee[] = [];
+    try {
+      for (let page = 1; ; page += 1) {
+        const result = await apiGet<{ items: Fee[]; total: number }>(`/fees/page?${filterParams(page, 100)}`, "Could not export the fee records.");
+        allFees = allFees.concat(result.items);
+        if (allFees.length >= result.total || result.items.length === 0) break;
+      }
+    } catch (exportError) {
+      setError(exportError instanceof Error ? exportError.message : "Could not export the fee records.");
+      return;
+    } finally {
+      setExporting(false);
+    }
     const csvValue = (value: string | number) => {
       let text = String(value);
       if (/^[\s]*[=+\-@\t\r]/.test(text)) text = `'${text}`;
@@ -752,7 +871,7 @@ export default function FeesPage() {
     };
     const rows: Array<Array<string | number>> = [
       ["Invoice", "Student", "Admission number", "Class", "Fee category", "Description", "Academic year", "Term", "Due date", "Valid from", "Valid to", "Billed (INR)", "Paid (INR)", "Balance (INR)", "Status"],
-      ...visibleFees.map((fee) => [
+      ...allFees.map((fee) => [
         fee.id,
         fee.student?.name ?? "Student record unavailable",
         fee.student?.admissionNo ?? "",
@@ -787,7 +906,7 @@ export default function FeesPage() {
         <button className={styles.backButton} onClick={() => router.push("/dashboard")} aria-label="Back to dashboard"><ArrowLeft size={18} /></button>
         <div className={styles.brandIcon}><WalletCards size={20} /></div>
         <div className={styles.heading}><span>School ERP · Finance</span><h1>Fees &amp; payments</h1><p>Manage student invoices, collections, and outstanding balances.</p></div>
-        <button className={styles.primaryButton} onClick={() => { setError(""); setNotice(""); setRecentInvoiceId(null); setFeeForm(emptyFeeForm()); setFeeModal(true); }}><Plus size={16} /> Create fee</button>
+        <button className={styles.primaryButton} onClick={() => { setError(""); setNotice(""); setRecentInvoiceId(null); setFeeForm(emptyFeeForm()); setStudentQuery(""); setPickedStudent(null); setFeeModal(true); }}><Plus size={16} /> Create fee</button>
       </header>
 
       <section className={styles.stats} aria-label="Fee summary">
@@ -800,12 +919,12 @@ export default function FeesPage() {
       <section className={styles.ledger}>
         <div className={styles.ledgerHeader}>
           <div><h2>Fee ledger</h2><p>Invoices and payment history, linked to each student record.</p></div>
-          <button className={styles.secondaryButton} onClick={exportFees} disabled={visibleFees.length === 0}><ArrowDownToLine size={15} /> Export CSV</button>
+          <button className={styles.secondaryButton} onClick={() => { void exportFees(); }} disabled={feeTotal === 0 || exporting}><ArrowDownToLine size={15} /> {exporting ? "Exporting…" : "Export CSV"}</button>
         </div>
         <div className={styles.filters}>
           <label className={styles.monthFilter}><span>Due month</span><input type="month" value={month} onChange={(event) => { if (event.target.value) setMonth(event.target.value); }} /></label>
           <label className={styles.search}><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search invoice or student" aria-label="Search fee invoices" /></label>
-          <label className={styles.selectFilter}><span>Class</span><select value={classFilter} onChange={(event) => setClassFilter(event.target.value)}><option value="all">All classes</option>{classes.map((className) => <option value={className} key={className}>{className}</option>)}</select></label>
+          <label className={styles.selectFilter}><span>Class</span><select value={classFilter} onChange={(event) => setClassFilter(event.target.value)}><option value="all">All classes</option>{classOptions.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}</select></label>
           <label className={styles.selectFilter}><span>Status</span><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="all">All statuses</option><option value="unpaid">Unpaid</option><option value="partial">Partially paid</option><option value="paid">Paid</option></select></label>
         </div>
 
@@ -813,31 +932,34 @@ export default function FeesPage() {
         {notice && !feeModal && !paymentFee && (
           <div className={styles.success} role="status">
             <span>{notice}</span>
-            {recentInvoiceId && fees.find((fee) => fee.id === recentInvoiceId) && (
+            {recentInvoiceId && (
               <button onClick={() => {
-                const fee = fees.find((item) => item.id === recentInvoiceId);
-                if (!fee) return;
-                void handleInvoicePdf(fee).then((downloaded) => {
-                  if (downloaded) setRecentInvoiceId(null);
-                });
+                void (async () => {
+                  try {
+                    const fee = fees.find((item) => item.id === recentInvoiceId) ?? await findFee(recentInvoiceId, recentInvoiceMonth);
+                    if (fee && await handleInvoicePdf(fee)) setRecentInvoiceId(null);
+                  } catch (pdfError) {
+                    setError(pdfError instanceof Error ? pdfError.message : "Could not load the invoice.");
+                  }
+                })();
               }}><FileText size={14} /> Download invoice PDF</button>
             )}
           </div>
         )}
 
-        {loading ? <div className={styles.emptyState}>Loading fee records…</div> : visibleFees.length === 0 ? (
+        {loading ? <div className={styles.emptyState}>Loading fee records…</div> : fees.length === 0 ? (
           <div className={styles.emptyState}>
             <div className={styles.emptyIcon}><WalletCards size={23} /></div>
-            <h3>{fees.length ? "No invoices match these filters" : "No fee invoices yet"}</h3>
-            <p>{fees.length ? "Try another month, class, status, or search term." : "Create a fee invoice to start tracking payments and balances."}</p>
-            {!fees.length && <button className={styles.primaryButton} onClick={() => { setFeeForm(emptyFeeForm()); setFeeModal(true); }}><Plus size={15} /> Create first invoice</button>}
+            <h3>{historyTotals.invoices ? "No invoices match these filters" : "No fee invoices yet"}</h3>
+            <p>{historyTotals.invoices ? "Try another month, class, status, or search term." : "Create a fee invoice to start tracking payments and balances."}</p>
+            {!historyTotals.invoices && <button className={styles.primaryButton} onClick={() => { setFeeForm(emptyFeeForm()); setStudentQuery(""); setPickedStudent(null); setFeeModal(true); }}><Plus size={15} /> Create first invoice</button>}
           </div>
         ) : (
           <div className={styles.tableWrap}>
             <table>
               <thead><tr><th>Invoice / student</th><th>Fee details</th><th>Due date</th><th>Billed</th><th>Paid</th><th>Balance / status</th><th>Actions</th></tr></thead>
               <tbody>
-                {visibleFees.map((fee) => (
+                {fees.map((fee) => (
                   <tr key={fee.id}>
                     <td>
                       <strong>{fee.id}</strong>
@@ -867,7 +989,7 @@ export default function FeesPage() {
                 ))}
               </tbody>
             </table>
-            {visibleFees.filter((fee) => expandedFee === fee.id).map((fee) => (
+            {fees.filter((fee) => expandedFee === fee.id).map((fee) => (
               <div className={styles.paymentHistory} key={`${fee.id}-history`}>
                 <strong>Payment history · {fee.id}</strong>
                 <div>{fee.payments.map((payment) => (
@@ -881,7 +1003,10 @@ export default function FeesPage() {
                 ))}</div>
               </div>
             ))}
-            <div className={styles.tableFooter}>Showing {visibleFees.length} invoice{visibleFees.length === 1 ? "" : "s"} due in {new Date(`${month}-01T00:00:00`).toLocaleDateString("en-IN", { month: "long", year: "numeric" })}</div>
+            <div className={styles.tableFooter}>
+              <span>Showing {(feePage - 1) * LEDGER_PAGE_SIZE + 1}–{(feePage - 1) * LEDGER_PAGE_SIZE + fees.length} of {feeTotal} invoice{feeTotal === 1 ? "" : "s"} due in {new Date(`${month}-01T00:00:00`).toLocaleDateString("en-IN", { month: "long", year: "numeric" })}</span>
+              <Pager page={feePage} total={feeTotal} pageSize={LEDGER_PAGE_SIZE} onPage={setFeePage} />
+            </div>
           </div>
         )}
       </section>
@@ -890,12 +1015,12 @@ export default function FeesPage() {
         <div className={styles.historyHeader}>
           <div><span>DOCUMENT ARCHIVE</span><h2>Invoice &amp; receipt history</h2><p>Every saved invoice and payment receipt, ready to download or print.</p></div>
           <div className={styles.historyTabs} role="tablist" aria-label="Document history">
-            <button type="button" role="tab" aria-selected={historyTab === "invoices"} className={historyTab === "invoices" ? styles.selectedTab : ""} onClick={() => setHistoryTab("invoices")}><FileText size={15} /> Invoices <span>{invoiceHistory.length}</span></button>
-            <button type="button" role="tab" aria-selected={historyTab === "receipts"} className={historyTab === "receipts" ? styles.selectedTab : ""} onClick={() => setHistoryTab("receipts")}><CreditCard size={15} /> Receipts <span>{receiptHistory.length}</span></button>
+            <button type="button" role="tab" aria-selected={historyTab === "invoices"} className={historyTab === "invoices" ? styles.selectedTab : ""} onClick={() => setHistoryTab("invoices")}><FileText size={15} /> Invoices <span>{historyTotals.invoices}</span></button>
+            <button type="button" role="tab" aria-selected={historyTab === "receipts"} className={historyTab === "receipts" ? styles.selectedTab : ""} onClick={() => setHistoryTab("receipts")}><CreditCard size={15} /> Receipts <span>{historyTotals.receipts}</span></button>
           </div>
         </div>
 
-        {loading ? <div className={styles.emptyState}>Loading document history…</div> : historyTab === "invoices" ? (
+        {historyLoading ? <div className={styles.emptyState}>Loading document history…</div> : historyTab === "invoices" ? (
           invoiceHistory.length === 0 ? (
             <div className={styles.emptyState}><div className={styles.emptyIcon}><FileText size={22} /></div><h3>No invoices created</h3><p>Invoices you create will be saved here with download and print options.</p></div>
           ) : (
@@ -917,6 +1042,7 @@ export default function FeesPage() {
                   </tr>
                 ))}</tbody>
               </table>
+              <div className={styles.tableFooter}><span>{historyTotals.invoices} invoice{historyTotals.invoices === 1 ? "" : "s"}, newest first</span><Pager page={historyPage} total={historyTotals.invoices} pageSize={HISTORY_PAGE_SIZE} onPage={setHistoryPage} /></div>
             </div>
           )
         ) : receiptHistory.length === 0 ? (
@@ -940,6 +1066,7 @@ export default function FeesPage() {
                 </tr>
               ))}</tbody>
             </table>
+            <div className={styles.tableFooter}><span>{historyTotals.receipts} receipt{historyTotals.receipts === 1 ? "" : "s"}, newest first</span><Pager page={historyPage} total={historyTotals.receipts} pageSize={HISTORY_PAGE_SIZE} onPage={setHistoryPage} /></div>
           </div>
         )}
       </section>
@@ -949,10 +1076,17 @@ export default function FeesPage() {
           <form className={styles.modal} onSubmit={submitFee} onMouseDown={(event) => event.stopPropagation()}>
             <div className={styles.modalHeader}><div><span>NEW INVOICE</span><h2>Create fee invoice</h2><p>Assign a fee to a student and set its due date.</p></div><button type="button" className={styles.closeButton} onClick={() => setFeeModal(false)} aria-label="Close">×</button></div>
             <div className={styles.formGrid}>
+              <label className={styles.fullWidth}>Find student
+                <input type="search" value={studentQuery} onChange={(event) => setStudentQuery(event.target.value)} placeholder="Type a name, admission number or class" maxLength={100} />
+              </label>
               <label className={styles.fullWidth}>Student
-                <select required value={feeForm.studentId} onChange={(event) => setFeeForm({ ...feeForm, studentId: event.target.value })}>
-                  <option value="">Select a student</option>
-                  {students.map((student) => <option value={student.id} key={student.id}>{student.name} · {student.admissionNo}{student.course ? ` · ${student.course}${student.division ? ` ${student.division}` : ""}` : ""}</option>)}
+                <select required value={feeForm.studentId} onChange={(event) => {
+                  setPickedStudent(studentOptions.find((student) => student.id === event.target.value) ?? null);
+                  setFeeForm({ ...feeForm, studentId: event.target.value });
+                }}>
+                  <option value="">{studentSearching ? "Searching…" : studentOptions.length ? `Select a student (${studentOptions.length} shown)` : "No students match"}</option>
+                  {[...(pickedStudent && !studentOptions.some((student) => student.id === pickedStudent.id) ? [pickedStudent] : []), ...studentOptions]
+                    .map((student) => <option value={student.id} key={student.id}>{student.name} · {student.admissionNo}{student.course ? ` · ${student.course}${student.division ? ` ${student.division}` : ""}` : ""}</option>)}
                 </select>
               </label>
               <label>Fee category<select value={feeForm.category} onChange={(event) => setFeeForm({ ...feeForm, category: event.target.value, validFrom: event.target.value === "Transport" ? feeForm.validFrom : "", validTo: event.target.value === "Transport" ? feeForm.validTo : "" })}>{feeCategories.map((category) => <option key={category}>{category}</option>)}</select></label>
@@ -968,7 +1102,7 @@ export default function FeesPage() {
               <label>Due date<input required type="date" value={feeForm.dueDate} onChange={(event) => setFeeForm({ ...feeForm, dueDate: event.target.value })} /></label>
             </div>
             {error && <div className={styles.error} role="alert">{error}</div>}
-            <div className={styles.modalActions}><button type="button" className={styles.secondaryButton} onClick={() => setFeeModal(false)} disabled={saving}>Cancel</button><button type="submit" className={styles.primaryButton} disabled={saving || students.length === 0}><Plus size={15} />{saving ? "Creating…" : "Create invoice"}</button></div>
+            <div className={styles.modalActions}><button type="button" className={styles.secondaryButton} onClick={() => setFeeModal(false)} disabled={saving}>Cancel</button><button type="submit" className={styles.primaryButton} disabled={saving || !feeForm.studentId}><Plus size={15} />{saving ? "Creating…" : "Create invoice"}</button></div>
           </form>
         </div>
       )}
