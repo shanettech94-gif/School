@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import { ArrowRight, Eye, EyeOff, ShieldCheck } from "lucide-react";
+import { apiErrorMessage, clearAdminSession, readJson } from "@/lib/api";
 import styles from "./signin.module.css";
 import { ThemeToggle } from "../theme";
 
@@ -26,15 +27,15 @@ export default function SignInPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, password }),
       });
-      const result = await response.json() as { token?: string; email?: string; adminName?: string; schoolId?: string; schoolName?: string; message?: string | string[] };
+      const result = await readJson<{ token?: string; email?: string; adminName?: string; schoolId?: string; schoolName?: string }>(response);
       if (!response.ok || !result.token) {
-        const message = Array.isArray(result.message) ? result.message.join(", ") : result.message;
-        throw new Error(message || "Invalid email or password");
+        throw new Error(apiErrorMessage(result, "Invalid email or password"));
       }
+      // Forget the previous account completely, so another school's ID or name is never reused.
+      clearAdminSession();
       window.localStorage.setItem("educore-admin-token", result.token);
       window.localStorage.setItem("educore-admin-email", result.email ?? email.trim().toLowerCase());
       if (result.adminName) window.localStorage.setItem("educore-admin-name", result.adminName);
-      else window.localStorage.removeItem("educore-admin-name");
       if (result.schoolId) window.localStorage.setItem("educore-school-id", result.schoolId);
       if (result.schoolName) window.localStorage.setItem("educore-school-name", result.schoolName);
       router.replace("/dashboard");

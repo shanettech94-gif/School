@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException, OnModuleInit } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { randomBytes, randomUUID, scryptSync } from "node:crypto";
+import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -76,7 +76,12 @@ export type SchoolProfile = {
   documentDesigns?: SchoolDocumentDesigns;
 };
 
-export type SchoolProfileInput = Omit<SchoolProfile, "id" | "postalCode">;
+export type SchoolProfileInput = Omit<SchoolProfile, "id" | "postalCode"> & { postalCode?: string };
+
+/** Institution types offered on registration and in Settings (one list, so saving Settings never changes the type). */
+export const institutionTypes = ["School", "College", "University", "Training institute", "Other"] as const;
+/** Older Settings pages saved this value; it stays valid so those schools can still save. */
+const legacyInstitutionTypes = ["Other education institution"];
 
 function isSchool(value: unknown): value is School {
   if (!value || typeof value !== "object") return false;
@@ -235,6 +240,7 @@ export class SchoolsService implements OnModuleInit {
         country: input.country.trim(),
         state: input.state.trim(),
         city: input.city.trim(),
+        ...(input.postalCode !== undefined ? { postalCode: input.postalCode.trim() } : {}),
         website: input.website.trim(),
         ...(input.logoDataUrl !== undefined ? { logoDataUrl: input.logoDataUrl || undefined } : {}),
         ...(input.documentDesigns !== undefined ? { documentDesigns: input.documentDesigns } : {}),
@@ -248,6 +254,41 @@ export class SchoolsService implements OnModuleInit {
     this.mutationQueue = operation.then(() => undefined, () => undefined);
     await operation;
     return result;
+  }
+
+  /** Changes a school administrator's password after checking the current one. */
+  async changeAdminPassword(schoolId: string, currentPassword: string, newPassword: string) {
+    if (typeof currentPassword !== "string" || typeof newPassword !== "string") {
+      throw new BadRequestException("Enter your current and new passwords");
+    }
+    if (newPassword.length < 12 || newPassword.length > 128) {
+      throw new BadRequestException("The new password must be between 12 and 128 characters");
+    }
+    if (newPassword === currentPassword) throw new BadRequestException("Choose a new password that is different from the current one");
+    const operation = this.mutationQueue.then(async () => {
+      const index = this.schools.findIndex((school) => school.id === schoolId);
+      const current = this.schools[index];
+      if (index === -1 || !current.adminPasswordSalt || !current.adminPasswordHash) {
+        throw new NotFoundException("School administrator account not found");
+      }
+      const candidate = scryptSync(currentPassword.slice(0, 128), current.adminPasswordSalt, 64);
+      const expected = Buffer.from(current.adminPasswordHash, "base64url");
+      if (candidate.length !== expected.length || !timingSafeEqual(candidate, expected)) {
+        throw new BadRequestException("Your current password is incorrect");
+      }
+      const passwordSalt = randomBytes(16).toString("base64url");
+      const next = [...this.schools];
+      next[index] = {
+        ...current,
+        adminPasswordSalt: passwordSalt,
+        adminPasswordHash: scryptSync(newPassword, passwordSalt, 64).toString("base64url"),
+      };
+      await this.writeStore(next);
+      this.schools = next;
+    });
+    this.mutationQueue = operation.then(() => undefined, () => undefined);
+    await operation;
+    return { changed: true };
   }
 
   private toPublicProfile(school: School): SchoolProfile {
@@ -282,11 +323,14 @@ export class SchoolsService implements OnModuleInit {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email)) {
       throw new BadRequestException("Enter a valid contact email address");
     }
-    if (!["School", "College", "Other education institution"].includes(input.institutionType)) {
+    if (![...institutionTypes, ...legacyInstitutionTypes].includes(input.institutionType)) {
       throw new BadRequestException("Choose a valid institution type");
     }
     if (typeof input.addressLine2 !== "string" || typeof input.website !== "string") {
       throw new BadRequestException("Optional school details must be text");
+    }
+    if (input.postalCode !== undefined && (typeof input.postalCode !== "string" || !input.postalCode.trim() || input.postalCode.trim().length > 20)) {
+      throw new BadRequestException("Enter a PIN / postal code of up to 20 characters");
     }
     if (input.logoDataUrl !== undefined && input.logoDataUrl !== "") {
       if (typeof input.logoDataUrl !== "string" || input.logoDataUrl.length > 1_000_000) {
@@ -331,7 +375,7 @@ export class SchoolsService implements OnModuleInit {
     if (input.adminPassword.length < 12 || input.adminPassword.length > 128) {
       throw new BadRequestException("Administrator password must be between 12 and 128 characters");
     }
-    if (!["School", "College", "University", "Training institute", "Other"].includes(input.institutionType)) {
+    if (!(institutionTypes as readonly string[]).includes(input.institutionType)) {
       throw new BadRequestException("Choose a valid institution type");
     }
     for (const field of ["addressLine2", "website"] as const) {
