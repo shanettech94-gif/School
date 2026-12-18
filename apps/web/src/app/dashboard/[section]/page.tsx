@@ -5,6 +5,9 @@ import { jsPDF } from "jspdf";
 import Image from "next/image";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { clearAdminSession as clearStoredAdminSession, readJson } from "@/lib/api";
+import { downloadCsv, localToday } from "@/lib/csv";
+import { qrPath, studentQrText } from "@/lib/qr";
 import { getDocumentDesigns } from "../document-designs";
 import styles from "../dashboard.module.css";
 import SchoolSettings from "./school-settings";
@@ -344,6 +347,22 @@ async function shrinkStudentPhoto(file: File): Promise<string> {
   }
 }
 
+function nameInitials(name: string) {
+  return name.split(/\s+/).filter(Boolean).map((part) => part[0]).join("").slice(0, 2).toUpperCase() || "?";
+}
+
+/** The end date of the school's active academic year, formatted for the ID card, or "" if none is active. */
+function activeYearEnd(academics: unknown) {
+  if (!academics || typeof academics !== "object") return "";
+  const years = (academics as { years?: unknown }).years;
+  if (!Array.isArray(years)) return "";
+  const active = years.find((year): year is { active: true; endDate: string } =>
+    Boolean(year) && typeof year === "object" && year.active === true && typeof year.endDate === "string");
+  if (!active || !/^\d{4}-\d{2}-\d{2}$/.test(active.endDate)) return "";
+  const [year, month, day] = active.endDate.split("-").map(Number);
+  return new Date(year, month - 1, day).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+}
+
 type StudentPage = { items: Student[]; total: number; page: number; pageSize: number };
 
 function isStudentPage(value: unknown): value is StudentPage {
@@ -385,6 +404,8 @@ export default function DashboardSection() {
   const [schoolProfileLoading, setSchoolProfileLoading] = useState(false);
   const [schoolProfileError, setSchoolProfileError] = useState("");
   const [downloadingCard, setDownloadingCard] = useState(false);
+  const [cardValidThrough, setCardValidThrough] = useState("");
+  const [exporting, setExporting] = useState(false);
   const [studentDetails, setStudentDetails] = useState<StudentDetails>(emptyDetails);
   const [admissionNo, setAdmissionNo] = useState("");
   const [studentStatus, setStudentStatus] = useState<"Active" | "Pending">("Active");
@@ -394,8 +415,7 @@ export default function DashboardSection() {
   const isCourses = String(params.section).toLowerCase() === "courses";
   const isTeachers = String(params.section).toLowerCase() === "teachers";
   const isSettings = String(params.section).toLowerCase() === "settings";
-  const today = new Date();
-  const todayISO = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  const todayISO = localToday();
 
   useEffect(() => {
     const token = window.localStorage.getItem("educore-admin-token");
@@ -486,11 +506,47 @@ export default function DashboardSection() {
   }, [isStudents, studentPage, studentSearch, studentReload, router]);
 
   function clearAdminSession() {
-    window.localStorage.removeItem("educore-admin-token");
-    window.localStorage.removeItem("educore-admin-email");
-    window.localStorage.removeItem("educore-admin-name");
-    window.localStorage.removeItem("educore-school-id");
-    window.localStorage.removeItem("educore-school-name");
+    clearStoredAdminSession();
+  }
+
+  /** Downloads the current section as a CSV file that opens in Excel. Students are fetched in full (without photos). */
+  async function exportSection() {
+    setExporting(true);
+    try {
+      const stamp = localToday();
+      if (isStudents) {
+        const response = await fetch("http://localhost:3008/api/students", {
+          headers: { Authorization: `Bearer ${window.localStorage.getItem("educore-admin-token") ?? ""}` },
+        });
+        if (response.status === 401) {
+          clearAdminSession();
+          router.replace("/signin");
+          throw new Error("Session expired. Please sign in again.");
+        }
+        const all = await readJson<Student[]>(response);
+        if (!response.ok || !Array.isArray(all)) throw new Error("Could not load students for export.");
+        downloadCsv(`students-${stamp}.csv`,
+          ["Student ID", "Admission No.", "Name", "Class/Course", "Division", "Status", "Date of birth", "Phone", "Primary guardian", "Guardian phone", "Blood group", "City", "Updated"],
+          all.map((student) => [student.id, student.admissionNo, student.name, student.course, student.division, student.status, student.dateOfBirth,
+            student.phone, student.portalGuardianName, student.guardianPhone, student.bloodGroup, student.city, student.updated]));
+        notify(`Exported ${all.length} student${all.length === 1 ? "" : "s"}.`);
+      } else if (isTeachers) {
+        downloadCsv(`teachers-${stamp}.csv`,
+          ["Employee ID", "Name", "Subject", "Email", "Phone", "Qualification", "Joining date", "Class teacher", "Assigned class", "Division", "Status"],
+          teachers.map((teacher) => [teacher.employeeId, teacher.name, teacher.subject, teacher.email, teacher.phone, teacher.qualification,
+            teacher.joiningDate, teacher.isClassTeacher ? "Yes" : "No", teacher.assignedClass, teacher.division, teacher.status]));
+        notify(`Exported ${teachers.length} teacher${teachers.length === 1 ? "" : "s"}.`);
+      } else if (isCourses) {
+        downloadCsv(`courses-${stamp}.csv`,
+          ["Course", "Section", "Duration / hours", "Specialisation", "Divisions"],
+          courses.map((course) => [course.name, course.section, course.duration, course.specialisation, (course.divisions ?? []).join(" | ")]));
+        notify(`Exported ${courses.length} course${courses.length === 1 ? "" : "s"}.`);
+      }
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not export.");
+    } finally {
+      setExporting(false);
+    }
   }
 
   /** The list has no photos; View and Edit load the full record first. */
@@ -568,6 +624,7 @@ export default function DashboardSection() {
     setViewStudent(student);
     setSchoolProfile(null);
     setSchoolProfileError("");
+    setCardValidThrough("");
     const schoolId = student.schoolId ?? window.localStorage.getItem("educore-school-id");
     if (!schoolId) {
       setSchoolProfileError("School details are not linked to this student.");
@@ -576,20 +633,20 @@ export default function DashboardSection() {
 
     setSchoolProfileLoading(true);
     try {
-      const response = await fetch(`http://localhost:3008/api/schools/${encodeURIComponent(schoolId)}`, {
-        headers: { Authorization: `Bearer ${window.localStorage.getItem("educore-admin-token") ?? ""}` },
-      });
+      const headers = { Authorization: `Bearer ${window.localStorage.getItem("educore-admin-token") ?? ""}` };
+      const [response, academicsResponse] = await Promise.all([
+        fetch(`http://localhost:3008/api/schools/${encodeURIComponent(schoolId)}`, { headers }),
+        fetch("http://localhost:3008/api/academics", { headers }).catch(() => null),
+      ]);
       if (response.status === 401) {
-        window.localStorage.removeItem("educore-admin-token");
-        window.localStorage.removeItem("educore-admin-email");
-        window.localStorage.removeItem("educore-admin-name");
-        window.localStorage.removeItem("educore-school-id");
-        window.localStorage.removeItem("educore-school-name");
+        clearAdminSession();
         router.replace("/signin");
         throw new Error("Session expired. Please sign in again.");
       }
       if (!response.ok) throw new Error("Unable to load school contact details.");
-      setSchoolProfile(await response.json() as SchoolProfile);
+      // The card is valid until the end of the active academic year; without one, no date is printed.
+      if (academicsResponse?.ok) setCardValidThrough(activeYearEnd(await readJson(academicsResponse)));
+      setSchoolProfile(await readJson<SchoolProfile>(response));
     } catch (error) {
       setSchoolProfileError(error instanceof Error ? error.message : "Unable to load school contact details.");
     } finally {
@@ -663,15 +720,16 @@ export default function DashboardSection() {
         return `<rect x="${x}" y="${y}" width="251" height="48" rx="7" fill="#ffffff" stroke="#dfe7f4"/><text x="${x + 12}" y="${y + 18}" fill="#7b8799" font-family="${escapeXml(design.fontFamily)},sans-serif" font-size="13" font-weight="700">${escapeXml(label.toUpperCase())}</text>${svgTextLines(value, x + 12, y + 38, 27, 15, 15, "#17345f", "start", 700, design.fontFamily)}`;
       }).join("");
       const footerY = 1005;
-      const qrSvg = Array.from({ length: 49 }, (_, index) => {
-        const isDark = [0, 1, 7, 8, 42, 43, 48].includes(index) || index % 6 === 0 || index % 11 === 3;
-        const x = 56 + (index % 7) * 7;
-        const y = footerY + Math.floor(index / 7) * 7;
-        return `<rect x="${x}" y="${y}" width="6" height="6" fill="${isDark ? "#1d3155" : "#edf2f8"}"/>`;
-      }).join("");
+      // A real, scannable QR code (student ID and admission number), 56 px square with a white quiet zone.
+      const qr = qrPath(studentQrText(viewStudent));
+      const qrScale = 56 / (qr.size + 4);
+      const qrSvg = `<g transform="translate(50 ${footerY - 6}) scale(${qrScale})"><rect width="${qr.size + 4}" height="${qr.size + 4}" fill="#ffffff"/><path transform="translate(2 2)" d="${qr.path}" fill="#1d3155"/></g>`;
       const photoSvg = viewStudent.photoDataUrl
         ? `<image href="${escapeXml(viewStudent.photoDataUrl)}" x="213" y="286" width="200" height="240" preserveAspectRatio="xMidYMid slice"/>`
-        : `<circle cx="313" cy="406" r="120" fill="url(#photoGradient)"/><circle cx="313" cy="369" r="44" fill="#d8a278"/><path d="M265 365c0-47 20-67 49-67s49 20 49 67v8h-12c-8-19-20-27-37-27s-29 8-37 27h-12z" fill="#3d2f27"/><path d="M246 526c4-80 32-119 67-119s63 39 67 119z" fill="#416bb1"/>`;
+        : `<circle cx="313" cy="406" r="120" fill="url(#photoGradient)"/><text x="313" y="432" text-anchor="middle" fill="#1d3155" font-family="${escapeXml(design.fontFamily)},sans-serif" font-size="76" font-weight="700">${escapeXml(nameInitials(viewStudent.name))}</text>`;
+      const validThroughSvg = cardValidThrough
+        ? `<text x="570" y="${footerY + 19}" text-anchor="end" fill="#667085" font-family="${escapeXml(design.fontFamily)},sans-serif" font-size="15" font-weight="700">VALID THROUGH</text><text x="570" y="${footerY + 43}" text-anchor="end" fill="${escapeXml(design.primaryColor)}" font-family="${escapeXml(design.fontFamily)},sans-serif" font-size="20" font-weight="700">${escapeXml(cardValidThrough)}</text>`
+        : "";
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${idCardImageWidth}" height="${idCardImageHeight}" viewBox="0 0 ${idCardImageWidth} ${idCardImageHeight}">
         <defs>
           <linearGradient id="cardBackground" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#eaf0fc"/></linearGradient>
@@ -691,8 +749,7 @@ export default function DashboardSection() {
           ${studentNameSvg}
           ${detailsSvg}
           ${qrSvg}
-          <text x="570" y="${footerY + 19}" text-anchor="end" fill="#667085" font-family="${escapeXml(design.fontFamily)},sans-serif" font-size="15" font-weight="700">VALID THROUGH</text>
-          <text x="570" y="${footerY + 43}" text-anchor="end" fill="${escapeXml(design.primaryColor)}" font-family="${escapeXml(design.fontFamily)},sans-serif" font-size="20" font-weight="700">31 Mar 2027</text>
+          ${validThroughSvg}
           ${svgTextLines(design.footer, 56, footerY + 65, 68, 14, 12, "#667085", "start", 600, design.fontFamily)}
         </g>
       </svg>`;
@@ -1047,7 +1104,7 @@ export default function DashboardSection() {
       <header className={styles.sectionHeader}>
         <button onClick={() => router.push("/dashboard")} aria-label="Back to dashboard"><ArrowLeft size={18} /></button>
         <div><p>School ERP</p><h1>{title}</h1></div>
-        {!isSettings && <button className={styles.primaryButton} onClick={() => isStudents ? openAddStudent() : isCourses ? openAddCourse() : isTeachers ? openAddTeacher() : notify(`${title} form opened`)}><Plus size={16} /> Add {title}</button>}
+        {!isSettings && <button className={styles.primaryButton} onClick={() => isStudents ? openAddStudent() : isCourses ? openAddCourse() : openAddTeacher()}><Plus size={16} /> Add {title}</button>}
       </header>
       {!isSettings && (
         <section className={styles.sectionToolbar}>
@@ -1055,12 +1112,12 @@ export default function DashboardSection() {
             <Search size={18} />
             <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={`Search ${title.toLowerCase()}...`} />
           </div>
-          <button onClick={() => notify("Filters applied")} className={styles.secondaryButton}>Filters</button>
-          <button onClick={() => notify(`${title} exported successfully`)} className={styles.secondaryButton}>Export</button>
+          <button onClick={() => { void exportSection(); }} className={styles.secondaryButton} disabled={exporting}>{exporting ? "Exporting..." : "Export CSV"}</button>
         </section>
       )}
       {portalCredentials && (
-        <div className={styles.modalBackdrop} role="presentation" onMouseDown={() => setPortalCredentials(null)}>
+        // Temporary passwords are shown only here, so the dialog closes only with its own buttons.
+        <div className={styles.modalBackdrop} role="presentation">
           <section className={`${styles.modal} ${styles.credentialsModal}`} role="dialog" aria-modal="true" aria-labelledby="portal-credentials-title" onMouseDown={(event) => event.stopPropagation()}>
             <div className={styles.modalHeader}>
               <div><h2 id="portal-credentials-title">Student &amp; Parent Portal Login Details</h2><p>Temporary passwords are shown only now. Share them securely and ask users to change them on first sign-in.</p></div>
@@ -1187,27 +1244,11 @@ export default function DashboardSection() {
               <div className={styles.emptyRow}>No courses match your search.</div>
             )}
           </>
-        ) : (
-          <>
-            <div className={styles.tableHead}><strong>{title}</strong><strong>Status</strong><strong>Updated</strong><strong>Action</strong></div>
-            {[
-              ["Primary record 001", "Active", "Today"],
-              ["Primary record 002", "Active", "Yesterday"],
-              ["Primary record 003", "Pending", "Nov 18"],
-            ].map((row) => (
-              <div className={styles.tableRow} key={row[0]}>
-                <span>{query && !row[0].toLowerCase().includes(query.toLowerCase()) ? "No matching record" : row[0]}</span>
-                <span><i className={row[1] === "Active" ? styles.statusActive : styles.statusPending}>{row[1]}</i></span>
-                <span>{row[2]}</span>
-                <button onClick={() => notify(`Opened ${row[0]}`)}>View</button>
-              </div>
-            ))}
-          </>
-        )}
+        ) : null}
       </section>
       )}
       {teacherModal && (
-        <div className={styles.modalBackdrop} role="presentation" onMouseDown={() => setTeacherModal(null)}>
+        <div className={styles.modalBackdrop} role="presentation">
           <form className={`${styles.modal} ${styles.teacherForm}`} onSubmit={saveTeacher} onMouseDown={(event) => event.stopPropagation()}>
             <div className={styles.modalHeader}>
               <div><h2>{teacherModal === "edit" ? "Edit teacher" : "Add teacher"}</h2><p>Enter the teacher&apos;s employment and contact details</p></div>
@@ -1271,7 +1312,7 @@ export default function DashboardSection() {
         </div>
       )}
       {courseModal && (
-        <div className={styles.modalBackdrop} role="presentation" onMouseDown={() => setCourseModal(null)}>
+        <div className={styles.modalBackdrop} role="presentation">
           <form className={`${styles.modal} ${styles.courseModal}`} onSubmit={saveCourse} onMouseDown={(event) => event.stopPropagation()}>
             <div className={styles.modalHeader}>
               <div><h2>{courseModal === "edit" ? "Edit course" : "Add class / course"}</h2><p>Create a course for student enrolment</p></div>
@@ -1355,16 +1396,11 @@ export default function DashboardSection() {
                 </div>
               </div>
               <div className={styles.idCardBody}>
-                <div className={styles.demoPhoto} role="img" aria-label={`Demo photo of ${viewStudent.name}`}>
+                <div className={styles.demoPhoto} role="img" aria-label={viewStudent.photoDataUrl ? `Photo of ${viewStudent.name}` : `${viewStudent.name} has no photo`}>
                   {viewStudent.photoDataUrl ? (
                     <img className={styles.idStudentPhoto} src={viewStudent.photoDataUrl} alt={`${viewStudent.name}'s student photo`} />
                   ) : (
-                    <>
-                      <div className={styles.demoHair} />
-                      <div className={styles.demoFace} />
-                      <div className={styles.demoShirt} />
-                      <span>DEMO PHOTO</span>
-                    </>
+                    <span className={styles.photoInitials}>{nameInitials(viewStudent.name)}</span>
                   )}
                 </div>
                 <div className={styles.idCardDetails}>
@@ -1382,14 +1418,18 @@ export default function DashboardSection() {
                 </div>
               </div>
               <div className={styles.idCardFooter}>
-                <div className={styles.qrCode} aria-label="Demo QR code">
-                  {Array.from({ length: 49 }, (_, index) => (
-                    <i key={index} className={[0,1,7,8,42,43,48].includes(index) || (index % 6 === 0) || (index % 11 === 3) ? styles.qrDark : ""} />
-                  ))}
-                </div>
+                {(() => {
+                  const qr = qrPath(studentQrText(viewStudent));
+                  return (
+                    <svg className={styles.qrCode} viewBox={`-2 -2 ${qr.size + 4} ${qr.size + 4}`} role="img" aria-label={`QR code for student ${viewStudent.id}`}>
+                      <rect x="-2" y="-2" width={qr.size + 4} height={qr.size + 4} fill="#ffffff" />
+                      <path d={qr.path} fill="#1d3155" />
+                    </svg>
+                  );
+                })()}
                 <div style={{ fontFamily: idCardDesign.fontFamily }}>
                   <strong>{idCardDesign.footer}</strong>
-                  <span>Valid through 31 Mar 2027</span>
+                  <span>{cardValidThrough ? `Valid through ${cardValidThrough}` : "No active academic year set"}</span>
                 </div>
               </div>
             </div>
@@ -1397,7 +1437,7 @@ export default function DashboardSection() {
         </div>
       )}
       {studentModal && (
-        <div className={styles.modalBackdrop} role="presentation" onMouseDown={() => setStudentModal(null)}>
+        <div className={styles.modalBackdrop} role="presentation">
           <form className={`${styles.modal} ${styles.studentForm}`} onSubmit={saveStudent} onMouseDown={(event) => event.stopPropagation()}>
             <div className={styles.modalHeader}>
               <div><h2>{studentModal === "edit" ? "Edit student details" : "Add student details"}</h2><p>Enter student, family, and contact information</p></div>
