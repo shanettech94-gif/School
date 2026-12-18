@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException, OnModuleInit } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -46,6 +46,9 @@ type School = Omit<SchoolInput, "adminPassword" | "adminEmail"> & {
   adminEmail?: string;
   adminPasswordSalt?: string;
   adminPasswordHash?: string;
+  /** SHA-256 of a one-time "forgot password" token, and when it stops working. */
+  passwordResetHash?: string;
+  passwordResetExpiresAt?: string;
   logoDataUrl?: string;
   documentDesigns?: SchoolDocumentDesigns;
 };
@@ -82,6 +85,12 @@ export type SchoolProfileInput = Omit<SchoolProfile, "id" | "postalCode"> & { po
 export const institutionTypes = ["School", "College", "University", "Training institute", "Other"] as const;
 /** Older Settings pages saved this value; it stays valid so those schools can still save. */
 const legacyInstitutionTypes = ["Other education institution"];
+
+const RESET_TOKEN_LIFETIME_MS = 30 * 60 * 1000;
+
+function hashResetToken(token: string) {
+  return createHash("sha256").update(token).digest("base64url");
+}
 
 function isSchool(value: unknown): value is School {
   if (!value || typeof value !== "object") return false;
@@ -289,6 +298,69 @@ export class SchoolsService implements OnModuleInit {
     this.mutationQueue = operation.then(() => undefined, () => undefined);
     await operation;
     return { changed: true };
+  }
+
+  /**
+   * Starts a "forgot password" reset for a school administrator.
+   * Returns the one-time token to send by email, or undefined when the email is unknown
+   * or a link was issued less than a minute ago (the caller answers the same way either way).
+   */
+  async createAdminPasswordReset(email: string): Promise<{ token: string; schoolName: string; adminEmail: string } | undefined> {
+    if (typeof email !== "string" || !email.trim() || email.length > 254) return undefined;
+    const adminEmail = email.trim().toLowerCase();
+    let result: { token: string; schoolName: string; adminEmail: string } | undefined;
+    const operation = this.mutationQueue.then(async () => {
+      const index = this.schools.findIndex((school) => school.adminEmail === adminEmail && school.adminPasswordHash);
+      if (index === -1) return;
+      const current = this.schools[index];
+      const issuedRecently = current.passwordResetExpiresAt
+        && Date.parse(current.passwordResetExpiresAt) - RESET_TOKEN_LIFETIME_MS + 60_000 > Date.now();
+      if (issuedRecently) return;
+      const token = randomBytes(32).toString("base64url");
+      const next = [...this.schools];
+      next[index] = {
+        ...current,
+        passwordResetHash: hashResetToken(token),
+        passwordResetExpiresAt: new Date(Date.now() + RESET_TOKEN_LIFETIME_MS).toISOString(),
+      };
+      await this.writeStore(next);
+      this.schools = next;
+      result = { token, schoolName: current.institutionName, adminEmail };
+    });
+    this.mutationQueue = operation.then(() => undefined, () => undefined);
+    await operation;
+    return result;
+  }
+
+  /** Sets a new administrator password from a valid, unexpired reset token; the token then stops working. */
+  async resetAdminPassword(token: string, newPassword: string) {
+    if (typeof token !== "string" || !/^[A-Za-z0-9_-]{20,100}$/.test(token)) {
+      throw new BadRequestException("This reset link is not valid. Ask for a new one.");
+    }
+    if (typeof newPassword !== "string" || newPassword.length < 12 || newPassword.length > 128) {
+      throw new BadRequestException("The new password must be between 12 and 128 characters");
+    }
+    const tokenHash = hashResetToken(token);
+    const operation = this.mutationQueue.then(async () => {
+      const index = this.schools.findIndex((school) => school.passwordResetHash === tokenHash);
+      const current = this.schools[index];
+      if (index === -1 || !current.passwordResetExpiresAt || Date.parse(current.passwordResetExpiresAt) <= Date.now()) {
+        throw new BadRequestException("This reset link has expired or was already used. Ask for a new one.");
+      }
+      const passwordSalt = randomBytes(16).toString("base64url");
+      const next = [...this.schools];
+      const { passwordResetHash: _usedHash, passwordResetExpiresAt: _usedExpiry, ...rest } = current;
+      next[index] = {
+        ...rest,
+        adminPasswordSalt: passwordSalt,
+        adminPasswordHash: scryptSync(newPassword, passwordSalt, 64).toString("base64url"),
+      };
+      await this.writeStore(next);
+      this.schools = next;
+    });
+    this.mutationQueue = operation.then(() => undefined, () => undefined);
+    await operation;
+    return { reset: true };
   }
 
   private toPublicProfile(school: School): SchoolProfile {

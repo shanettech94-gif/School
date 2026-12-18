@@ -1,11 +1,20 @@
-import { BadRequestException, Body, Controller, Post, Req, UnauthorizedException, UseGuards } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Logger, Post, Req, UnauthorizedException, UseGuards } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import { SchoolsService } from "../schools/schools.service";
 import { AuthGuard, AuthenticatedRequest } from "./auth.guard";
 import { AuthService } from "./auth.service";
+import { MailService } from "./mail.service";
 
 @Controller("auth")
 export class AuthController {
-  constructor(private readonly authService: AuthService, private readonly schoolsService: SchoolsService) {}
+  private readonly logger = new Logger(AuthController.name);
+
+  constructor(
+    private readonly authService: AuthService,
+    private readonly schoolsService: SchoolsService,
+    private readonly mailService: MailService,
+    private readonly config: ConfigService,
+  ) {}
 
   /** A signed-in school administrator changes their own password. */
   @Post("change-password")
@@ -18,6 +27,41 @@ export class AuthController {
       throw new BadRequestException("Enter your current and new passwords");
     }
     return this.schoolsService.changeAdminPassword(request.user.schoolId, body.currentPassword, body.newPassword);
+  }
+
+  /**
+   * "Forgot password" for a school administrator: emails a one-time link valid for 30 minutes.
+   * The answer is the same whether or not the email belongs to a school, so it cannot be used to find accounts.
+   */
+  @Post("forgot-password")
+  async forgotPassword(@Body() body: { email?: unknown }) {
+    const answer = { message: "If that email belongs to a school administrator, a reset link has been sent to it." };
+    if (typeof body.email !== "string") return answer;
+    const reset = await this.schoolsService.createAdminPasswordReset(body.email);
+    if (!reset) return answer;
+    const webUrl = (this.config.get<string>("WEB_URL") ?? "http://localhost:5006").replace(/\/+$/, "");
+    const link = `${webUrl}/reset-password?token=${encodeURIComponent(reset.token)}`;
+    try {
+      await this.mailService.send(
+        reset.adminEmail,
+        `Reset your ${reset.schoolName} administrator password`,
+        `Someone asked to reset the administrator password for ${reset.schoolName}.\n\n`
+          + `Open this link within 30 minutes to choose a new password:\n${link}\n\n`
+          + "If you did not ask for this, ignore this email; your password stays the same.",
+      );
+    } catch (error) {
+      this.logger.error(`Could not send the password reset email: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    return answer;
+  }
+
+  /** Completes a "forgot password" reset with the token from the emailed link. */
+  @Post("reset-password")
+  resetPassword(@Body() body: { token?: unknown; newPassword?: unknown }) {
+    if (typeof body.token !== "string" || typeof body.newPassword !== "string") {
+      throw new BadRequestException("Open the link from the email and enter a new password");
+    }
+    return this.schoolsService.resetAdminPassword(body.token, body.newPassword);
   }
 
   @Post("login")

@@ -99,6 +99,7 @@ export default function SignInPage() {
               </button>
             </div>
 
+            <div className={styles.registerPrompt}><Link href="/forgot-password">Forgot password?</Link></div>
             {error && <p className={styles.errorMessage} role="alert">{error}</p>}
             <button type="submit" className={styles.submitButton} disabled={isSubmitting}>
               {isSubmitting ? "Signing in..." : "Sign in"} {!isSubmitting && <ArrowRight size={17} />}
