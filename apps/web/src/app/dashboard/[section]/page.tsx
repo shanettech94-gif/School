@@ -4,7 +4,7 @@ import { ArrowLeft, Plus, Search } from "lucide-react";
 import { jsPDF } from "jspdf";
 import Image from "next/image";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { clearAdminSession as clearStoredAdminSession, readJson } from "@/lib/api";
 import { downloadCsv, localToday } from "@/lib/csv";
 import { qrPath, studentQrText } from "@/lib/qr";
@@ -410,6 +410,21 @@ export default function DashboardSection() {
   const [studentDetails, setStudentDetails] = useState<StudentDetails>(emptyDetails);
   const [admissionNo, setAdmissionNo] = useState("");
   const [studentStatus, setStudentStatus] = useState<"Active" | "Pending">("Active");
+
+  // Unsaved-changes check: remember each form as it was when it opened, and ask before throwing edits away.
+  const openFormKey = teacherModal ? `teacher-${teacherModal}` : courseModal ? `course-${courseModal}` : studentModal ? `student-${studentModal}` : "";
+  const currentFormJson = teacherModal ? JSON.stringify(teacherDetails)
+    : courseModal ? JSON.stringify(courseDetails)
+      : studentModal ? JSON.stringify([studentDetails, admissionNo, studentStatus]) : "";
+  const formSnapshot = useRef("");
+  const latestFormJson = useRef(currentFormJson);
+  latestFormJson.current = currentFormJson;
+  useEffect(() => {
+    formSnapshot.current = latestFormJson.current;
+  }, [openFormKey]);
+  function confirmDiscard() {
+    return currentFormJson === formSnapshot.current || window.confirm("Discard the changes you made to this form?");
+  }
   const [portalCredentials, setPortalCredentials] = useState<PortalCredentials | null>(null);
   const title = String(params.section).replaceAll("-", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
   const isStudents = String(params.section).toLowerCase() === "students";
@@ -1253,7 +1268,7 @@ export default function DashboardSection() {
           <form className={`${styles.modal} ${styles.teacherForm}`} onSubmit={saveTeacher} onMouseDown={(event) => event.stopPropagation()}>
             <div className={styles.modalHeader}>
               <div><h2>{teacherModal === "edit" ? "Edit teacher" : "Add teacher"}</h2><p>Enter the teacher&apos;s employment and contact details</p></div>
-              <button type="button" className={styles.modalClose} onClick={() => setTeacherModal(null)} aria-label="Close">×</button>
+              <button type="button" className={styles.modalClose} onClick={() => { if (confirmDiscard()) setTeacherModal(null); }} aria-label="Close">×</button>
             </div>
             <div className={styles.formGrid}>
               <label>Full name<input required maxLength={120} value={teacherDetails.name} onChange={(event) => setTeacherDetails({ ...teacherDetails, name: event.target.value })} /></label>
@@ -1295,7 +1310,7 @@ export default function DashboardSection() {
               </div>
             )}
             <div className={styles.modalActions}>
-              <button type="button" className={styles.secondaryButton} onClick={() => setTeacherModal(null)}>Cancel</button>
+              <button type="button" className={styles.secondaryButton} onClick={() => { if (confirmDiscard()) setTeacherModal(null); }}>Cancel</button>
               <button type="submit" className={styles.primaryButton}>{teacherModal === "edit" ? "Save changes" : "Add teacher"}</button>
             </div>
           </form>
@@ -1317,7 +1332,7 @@ export default function DashboardSection() {
           <form className={`${styles.modal} ${styles.courseModal}`} onSubmit={saveCourse} onMouseDown={(event) => event.stopPropagation()}>
             <div className={styles.modalHeader}>
               <div><h2>{courseModal === "edit" ? "Edit course" : "Add class / course"}</h2><p>Create a course for student enrolment</p></div>
-              <button type="button" className={styles.modalClose} onClick={() => setCourseModal(null)} aria-label="Close">×</button>
+              <button type="button" className={styles.modalClose} onClick={() => { if (confirmDiscard()) setCourseModal(null); }} aria-label="Close">×</button>
             </div>
             <label>Course name<input required maxLength={120} value={courseDetails.name} onChange={(event) => setCourseDetails({ ...courseDetails, name: event.target.value })} placeholder="e.g. Computer Science" /></label>
             <label>School section<select required value={courseDetails.section} onChange={(event) => setCourseDetails({ ...courseDetails, section: event.target.value })}><option value="">Select a school section</option>{courseSections.map((section) => <option key={section} value={section}>{section}</option>)}</select></label>
@@ -1345,7 +1360,7 @@ export default function DashboardSection() {
               {!courseDetails.divisions.length && <p className={styles.divisionEditorEmpty}>No divisions added. Classes without divisions cannot be selected in the timetable.</p>}
             </div>
             <div className={styles.modalActions}>
-              <button type="button" className={styles.secondaryButton} onClick={() => setCourseModal(null)}>Cancel</button>
+              <button type="button" className={styles.secondaryButton} onClick={() => { if (confirmDiscard()) setCourseModal(null); }}>Cancel</button>
               <button type="submit" className={styles.primaryButton}>{courseModal === "edit" ? "Save changes" : "Create course"}</button>
             </div>
           </form>
@@ -1442,7 +1457,7 @@ export default function DashboardSection() {
           <form className={`${styles.modal} ${styles.studentForm}`} onSubmit={saveStudent} onMouseDown={(event) => event.stopPropagation()}>
             <div className={styles.modalHeader}>
               <div><h2>{studentModal === "edit" ? "Edit student details" : "Add student details"}</h2><p>Enter student, family, and contact information</p></div>
-              <button type="button" className={styles.modalClose} onClick={() => setStudentModal(null)} aria-label="Close">×</button>
+              <button type="button" className={styles.modalClose} onClick={() => { if (confirmDiscard()) setStudentModal(null); }} aria-label="Close">×</button>
             </div>
             <div className={styles.formSection}>
               <h3>Student information</h3>
@@ -1521,7 +1536,7 @@ export default function DashboardSection() {
               )}
             </div>
             <div className={styles.modalActions}>
-              <button type="button" className={styles.secondaryButton} onClick={() => setStudentModal(null)}>Cancel</button>
+              <button type="button" className={styles.secondaryButton} onClick={() => { if (confirmDiscard()) setStudentModal(null); }}>Cancel</button>
               <button type="submit" className={styles.primaryButton}>{studentModal === "edit" ? "Save changes" : "Add student"}</button>
             </div>
           </form>
