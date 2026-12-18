@@ -100,14 +100,13 @@ type AcademicData = {
 };
 
 type Tab = "overview" | "classes" | "years" | "subjects" | "timetable" | "exams";
-type Modal = "year" | "term" | "subject" | "timetable" | "exam" | null;
+type Modal = "year" | "term" | "subject" | "timetable" | null;
 type DeleteTarget = { id: string; kind: Exclude<Modal, null>; label: string };
 
 type YearForm = Omit<AcademicYear, "id" | "updated">;
 type TermForm = Omit<AcademicTerm, "id">;
 type SubjectForm = Omit<Subject, "id">;
 type TimetableForm = Omit<TimetableEntry, "id">;
-type ExamForm = Omit<Exam, "id">;
 
 const blankData: AcademicData = { years: [], terms: [], subjects: [], timetable: [], exams: [] };
 const blankYear: YearForm = { name: "", startDate: "", endDate: "", active: false };
@@ -116,11 +115,6 @@ const blankSubject: SubjectForm = { name: "", code: "", courseName: "", division
 const blankTimetable: TimetableForm = {
   academicYearId: "", courseName: "", division: "", day: "Monday",
   startTime: "", endTime: "", subjectId: "", teacherId: "", room: "",
-};
-const blankExam: ExamForm = {
-  academicYearId: "", termId: "", title: "", examType: "Examination",
-  courseName: "", division: "", subjectId: "", examDate: "",
-  startTime: "", endTime: "", maxMarks: 100, venue: "",
 };
 const weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
@@ -152,7 +146,6 @@ export default function AcademicsPage() {
   const [termForm, setTermForm] = useState<TermForm>(blankTerm);
   const [subjectForm, setSubjectForm] = useState<SubjectForm>(blankSubject);
   const [timetableForm, setTimetableForm] = useState<TimetableForm>(blankTimetable);
-  const [examForm, setExamForm] = useState<ExamForm>(blankExam);
 
   const request = useCallback(async <T,>(path: string, init?: RequestInit): Promise<T> => {
     const token = window.localStorage.getItem("educore-admin-token") ?? "";
@@ -336,27 +329,13 @@ export default function AcademicsPage() {
     setModal("timetable");
   }
 
-  // An exam must fall inside its term, or inside its academic year when no term is chosen (same rule as the Examinations page).
-  const examYear = data.years.find((year) => year.id === examForm.academicYearId);
-  const examTerm = data.terms.find((term) => term.id === examForm.termId);
-  const examDateLimits = { min: examTerm?.startDate ?? examYear?.startDate, max: examTerm?.endDate ?? examYear?.endDate };
-
+  // Exams are added and edited only on the Examinations page, so the rules live in one place.
   function newExam() {
-    setEditingId("");
-    setExamForm({ ...blankExam, academicYearId: activeYear?.id ?? data.years[0]?.id ?? "" });
-    setModal("exam");
-    void refreshCourses();
+    router.push("/dashboard/examinations?new=1");
   }
 
   function editExam(exam: Exam) {
-    setEditingId(exam.id);
-    setExamForm({
-      academicYearId: exam.academicYearId, termId: exam.termId, title: exam.title, examType: exam.examType,
-      courseName: exam.courseName, division: exam.division, subjectId: exam.subjectId,
-      examDate: exam.examDate, startTime: exam.startTime, endTime: exam.endTime,
-      maxMarks: exam.maxMarks, venue: exam.venue,
-    });
-    setModal("exam");
+    router.push(`/dashboard/examinations?edit=${encodeURIComponent(exam.id)}`);
   }
 
   async function saveRecord(event: React.FormEvent) {
@@ -365,14 +344,12 @@ export default function AcademicsPage() {
     const collection = modal === "year" ? "years"
       : modal === "term" ? "terms"
       : modal === "subject" ? "subjects"
-      : modal === "timetable" ? "timetable"
-      : "exams";
+      : "timetable";
     const path = `/academics/${collection}${editingId ? `/${encodeURIComponent(editingId)}` : ""}`;
     const payload = modal === "year" ? yearForm
       : modal === "term" ? termForm
       : modal === "subject" ? subjectForm
-      : modal === "timetable" ? timetableForm
-      : examForm;
+      : timetableForm;
     setSaving(true);
     try {
       await request(path, { method: editingId ? "PATCH" : "POST", body: JSON.stringify(payload) });
@@ -535,14 +512,14 @@ export default function AcademicsPage() {
 
           {tab === "exams" && (
             <section className={styles.card}>
-              <p className={styles.emptyState}>Exams are the same records as on the <a href="/dashboard/examinations">Examinations page</a>, which also shows their status and timetable.</p>
+              <p className={styles.emptyState}>Exams are added, edited and deleted on the <a href="/dashboard/examinations">Examinations page</a>. The edit button opens the exam there.</p>
               <div className={styles.tableHead}><span>Exam</span><span>Class / subject</span><span>Date & time</span><span>Marks / venue</span><span>Actions</span></div>
               {[...filteredExams].sort((a, b) => a.examDate.localeCompare(b.examDate) || a.startTime.localeCompare(b.startTime)).map((exam) => <div className={styles.tableRow} key={exam.id}>
                 <div><strong>{exam.title}</strong><small>{exam.examType}</small></div>
                 <div><strong>{exam.courseName} · {exam.division}</strong><small>{subjectName(exam.subjectId)}</small></div>
                 <div><strong>{formatDate(exam.examDate)}</strong><small>{exam.startTime} – {exam.endTime}</small></div>
                 <div><strong>{exam.maxMarks} marks</strong><small>{exam.venue || "Venue not set"}</small></div>
-                <div className={styles.actions}><button aria-label={`Edit ${exam.title}`} onClick={() => editExam(exam)}><Pencil size={15} /></button><button className={styles.deleteIcon} aria-label={`Delete ${exam.title}`} onClick={() => setDeleteTarget({ id: exam.id, kind: "exam", label: exam.title })}><Trash2 size={15} /></button></div>
+                <div className={styles.actions}><button aria-label={`Edit ${exam.title} on the Examinations page`} title="Edit on the Examinations page" onClick={() => editExam(exam)}><Pencil size={15} /></button></div>
               </div>)}
               {!filteredExams.length && <div className={styles.emptyState}>{data.exams.length ? "No exams match your search." : "No exams scheduled yet."}</div>}
             </section>
@@ -594,25 +571,6 @@ export default function AcademicsPage() {
               <label>Subject<select required value={timetableForm.subjectId} onChange={(event) => setTimetableForm({ ...timetableForm, subjectId: event.target.value })}><option value="">Select subject</option>{data.subjects.filter((subject) => subject.courseName === timetableForm.courseName && (!subject.division || subject.division === timetableForm.division)).map((subject) => <option key={subject.id} value={subject.id}>{subject.name} · {subject.code}</option>)}</select></label>
               <label>Teacher<select value={timetableForm.teacherId} onChange={(event) => setTimetableForm({ ...timetableForm, teacherId: event.target.value })}><option value="">Unassigned</option>{teachers.filter((teacher) => teacher.status === "Active").map((teacher) => <option key={teacher.id} value={teacher.id}>{teacher.name}</option>)}</select></label>
               <label>Room / location<input maxLength={80} value={timetableForm.room} onChange={(event) => setTimetableForm({ ...timetableForm, room: event.target.value })} placeholder="e.g. Room 12" /></label>
-            </div>}
-
-            {modal === "exam" && <div className={styles.formGrid}>
-              <label>Academic year<select required value={examForm.academicYearId} onChange={(event) => setExamForm({ ...examForm, academicYearId: event.target.value, termId: "" })}><option value="">Select year</option>{data.years.map((year) => <option key={year.id} value={year.id}>{year.name}</option>)}</select></label>
-              <label>Term<select value={examForm.termId} onChange={(event) => setExamForm({ ...examForm, termId: event.target.value })}><option value="">No term selected</option>{data.terms.filter((term) => term.academicYearId === examForm.academicYearId).map((term) => <option key={term.id} value={term.id}>{term.name}</option>)}</select></label>
-              <label>Exam name<input required maxLength={120} value={examForm.title} onChange={(event) => setExamForm({ ...examForm, title: event.target.value })} placeholder="e.g. Mid-term Mathematics" /></label>
-              <label>Exam type<select value={examForm.examType} onChange={(event) => setExamForm({ ...examForm, examType: event.target.value })}><option>Examination</option><option>Quiz</option><option>Practical</option><option>Assessment</option><option>Project</option></select></label>
-              <label>Class / course<select required value={examForm.courseName} onChange={(event) => setExamForm({ ...examForm, courseName: event.target.value, division: "", subjectId: "" })}><option value="">Select class</option>{courses.map((course) => <option key={course.id} value={course.name}>{course.name}</option>)}</select></label>
-              <label>Division<select required value={examForm.division} onChange={(event) => setExamForm({ ...examForm, division: event.target.value, subjectId: "" })}>
-                <option value="">{examForm.courseName && !(courses.find((course) => course.name === examForm.courseName)?.divisions?.length) ? "No divisions configured" : "Select division"}</option>
-                {(courses.find((course) => course.name === examForm.courseName)?.divisions ?? []).map((division) => <option key={division}>{division}</option>)}
-              </select></label>
-              {examForm.courseName && !(courses.find((course) => course.name === examForm.courseName)?.divisions?.length) && <div className={`${styles.divisionNotice} ${styles.formWide}`}><span>Add divisions to this class before scheduling exams.</span><button type="button" onClick={() => router.push("/dashboard/courses")}>Manage class divisions</button></div>}
-              <label>Subject<select required value={examForm.subjectId} onChange={(event) => setExamForm({ ...examForm, subjectId: event.target.value })}><option value="">Select subject</option>{data.subjects.filter((subject) => subject.courseName === examForm.courseName && (!subject.division || subject.division === examForm.division)).map((subject) => <option key={subject.id} value={subject.id}>{subject.name}</option>)}</select></label>
-              <label>Exam date<input type="date" required min={examDateLimits.min} max={examDateLimits.max} value={examForm.examDate} onChange={(event) => setExamForm({ ...examForm, examDate: event.target.value })} /></label>
-              <label>Start time<input type="time" required value={examForm.startTime} onChange={(event) => setExamForm({ ...examForm, startTime: event.target.value })} /></label>
-              <label>End time<input type="time" required min={examForm.startTime} value={examForm.endTime} onChange={(event) => setExamForm({ ...examForm, endTime: event.target.value })} /></label>
-              <label>Maximum marks<input type="number" min={1} max={10000} required value={examForm.maxMarks} onChange={(event) => setExamForm({ ...examForm, maxMarks: Number(event.target.value) })} /></label>
-              <label>Venue<input maxLength={120} value={examForm.venue} onChange={(event) => setExamForm({ ...examForm, venue: event.target.value })} placeholder="e.g. Examination Hall" /></label>
             </div>}
 
             <div className={styles.modalActions}>
