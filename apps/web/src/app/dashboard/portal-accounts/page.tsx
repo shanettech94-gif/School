@@ -1,5 +1,6 @@
 "use client";
 
+import { readJson } from "@/lib/api";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, KeyRound, Link2, LockKeyhole, RefreshCw, ShieldCheck, UserRound, Users } from "lucide-react";
@@ -73,8 +74,8 @@ export default function PortalAccountsPage() {
         router.replace("/signin");
         throw new Error("Your administrator session expired.");
       }
-      const accountData = await accountsResponse.json() as PortalAccount[] | { message?: string | string[] };
-      const studentData = await studentsResponse.json() as Student[] | { message?: string | string[] };
+      const accountData = await readJson<PortalAccount[] | { message?: string | string[] }>(accountsResponse);
+      const studentData = await readJson<Student[] | { message?: string | string[] }>(studentsResponse);
       if (!accountsResponse.ok || !studentsResponse.ok || !Array.isArray(accountData) || !Array.isArray(studentData)) {
         const accountMessage = "message" in accountData ? accountData.message : undefined;
         const studentMessage = "message" in studentData ? studentData.message : undefined;
@@ -235,7 +236,7 @@ export default function PortalAccountsPage() {
       headers: { Authorization: `Bearer ${token}`, ...(body ? { "Content-Type": "application/json" } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
-    const result = await response.json() as { message?: string | string[] };
+    const result = await readJson<{ message?: string | string[] }>(response);
     if (!response.ok) {
       const message = Array.isArray(result.message) ? result.message.join(", ") : result.message;
       throw new Error(message || "Request failed.");

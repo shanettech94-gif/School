@@ -567,7 +567,7 @@ export default function DashboardSection() {
         throw new Error("This student no longer exists.");
       }
       if (!response.ok) throw new Error("Could not load the student record.");
-      await open(await response.json() as Student);
+      await open(await readJson<Student>(response));
     } catch (error) {
       notify(error instanceof Error ? error.message : "Could not load the student record.");
     } finally {
@@ -850,7 +850,7 @@ export default function DashboardSection() {
         },
         body: JSON.stringify(teacherDetails),
       });
-      const result = await response.json();
+      const result = await readJson(response);
       if (!response.ok) {
         const message = typeof result.message === "string" ? result.message : "Could not save teacher";
         throw new Error(message);
@@ -911,7 +911,7 @@ export default function DashboardSection() {
           divisions: courseDetails.divisions.map((division) => division.trim()).filter(Boolean),
         }),
       });
-      const result = await response.json();
+      const result = await readJson(response);
       if (!response.ok) {
         const message = typeof result.message === "string" ? result.message : "Could not save course";
         throw new Error(message);
@@ -1008,7 +1008,7 @@ export default function DashboardSection() {
         throw new Error("Session expired. Please sign in again.");
       }
       if (!response.ok) throw new Error("Save failed");
-      const result = await response.json() as { id?: string; student?: Student; portalCredentials?: PortalCredentials };
+      const result = await readJson<{ id?: string; student?: Student; portalCredentials?: PortalCredentials }>(response);
       const saved = studentModal === "edit" ? result as Student : result.student;
       if (!saved) throw new Error("The server did not return the saved student record");
       if (studentModal === "add") setStudentPage(1);
