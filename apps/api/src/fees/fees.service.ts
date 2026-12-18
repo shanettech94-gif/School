@@ -272,6 +272,9 @@ export class FeesService {
     }
     this.validateAmount(input.amount);
     this.validateDate(input.paidAt, "Enter a valid payment date");
+    // One day of leeway so a school ahead of the server's time zone can still record today's payment.
+    const latestAllowed = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    if (input.paidAt > latestAllowed) throw new BadRequestException("Payment date cannot be in the future");
     if (!paymentMethods.includes(input.method)) throw new BadRequestException("Select a valid payment method");
     if (input.reference !== undefined && (typeof input.reference !== "string" || input.reference.trim().length > 80)) {
       throw new BadRequestException("Payment reference must be 80 characters or fewer");

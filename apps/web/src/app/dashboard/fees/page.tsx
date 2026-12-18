@@ -2,7 +2,8 @@
 
 import { ArrowDownToLine, ArrowLeft, ArrowUpRight, CircleDollarSign, Clock3, CreditCard, FileText, Plus, Printer, Search, WalletCards } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { clearAdminSession, readJson } from "@/lib/api";
 import { jsPDF } from "jspdf";
 import { getDocumentDesigns, type DocumentDesign, type SchoolDocumentDesigns } from "../document-designs";
 import styles from "./fees.module.css";
@@ -525,17 +526,16 @@ export default function FeesPage() {
   }
 
   const expireSession = useCallback(() => {
-    window.localStorage.removeItem("educore-admin-token");
-    window.localStorage.removeItem("educore-admin-email");
-    window.localStorage.removeItem("educore-admin-name");
-    window.localStorage.removeItem("educore-school-id");
-    window.localStorage.removeItem("educore-school-name");
+    clearAdminSession();
     router.replace("/signin");
   }, [router]);
 
+  // The school profile (with its logo) is fetched once per visit, not for every PDF.
+  const schoolProfileCache = useRef<SchoolPdfProfile | null>(null);
   const loadSchoolProfile = useCallback(async () => {
     const schoolId = window.localStorage.getItem("educore-school-id");
     if (!schoolId) return undefined;
+    if (schoolProfileCache.current) return schoolProfileCache.current;
     const token = getToken();
     if (!token) {
       expireSession();
@@ -548,10 +548,11 @@ export default function FeesPage() {
       expireSession();
       throw new Error("Your session expired. Please sign in again.");
     }
-    const result: unknown = await response.json();
+    const result: unknown = await readJson(response);
     if (!response.ok) throw new Error(errorMessage(result, "Could not load the school profile."));
     if (!result || typeof result !== "object") throw new Error("The school profile response was invalid.");
-    return result as SchoolPdfProfile;
+    schoolProfileCache.current = result as SchoolPdfProfile;
+    return schoolProfileCache.current;
   }, [expireSession]);
 
   async function handleInvoicePdf(fee: Fee, action: "download" | "print" = "download") {
@@ -587,8 +588,8 @@ export default function FeesPage() {
       expireSession();
       throw new Error("Your session expired. Please sign in again.");
     }
-    const studentsResult: unknown = await studentsResponse.json();
-    const feesResult: unknown = await feesResponse.json();
+    const studentsResult: unknown = await readJson(studentsResponse);
+    const feesResult: unknown = await readJson(feesResponse);
     if (!studentsResponse.ok) throw new Error(errorMessage(studentsResult, "Could not load students."));
     if (!feesResponse.ok) throw new Error(errorMessage(feesResult, "Could not load fee records."));
     setStudents(studentsResult as Student[]);
@@ -658,7 +659,7 @@ export default function FeesPage() {
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: JSON.stringify({ ...feeForm, amount: Number(feeForm.amount) }),
       });
-      const result: unknown = await response.json();
+      const result: unknown = await readJson(response);
       if (response.status === 401) {
         expireSession();
         throw new Error("Your session expired. Please sign in again.");
@@ -705,7 +706,7 @@ export default function FeesPage() {
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: JSON.stringify({ ...paymentForm, amount: Number(paymentForm.amount) }),
       });
-      const result: unknown = await response.json();
+      const result: unknown = await readJson(response);
       if (response.status === 401) {
         expireSession();
         throw new Error("Your session expired. Please sign in again.");
@@ -979,7 +980,7 @@ export default function FeesPage() {
             <div className={styles.balanceCallout}><span>Outstanding balance</span><strong>{formatCurrency(paymentFee.balance)}</strong></div>
             <div className={styles.formGrid}>
               <label>Payment amount (INR)<input required type="number" min="0.01" max={paymentFee.balance} step="0.01" value={paymentForm.amount} onChange={(event) => setPaymentForm({ ...paymentForm, amount: event.target.value })} /></label>
-              <label>Payment date<input required type="date" value={paymentForm.paidAt} onChange={(event) => setPaymentForm({ ...paymentForm, paidAt: event.target.value })} /></label>
+              <label>Payment date<input required type="date" max={localDateValue()} value={paymentForm.paidAt} onChange={(event) => setPaymentForm({ ...paymentForm, paidAt: event.target.value })} /></label>
               <label>Payment method<select value={paymentForm.method} onChange={(event) => setPaymentForm({ ...paymentForm, method: event.target.value })}>{paymentMethods.map((method) => <option key={method}>{method}</option>)}</select></label>
               <label>Reference number <span className={styles.optional}>(optional)</span><input maxLength={80} value={paymentForm.reference} onChange={(event) => setPaymentForm({ ...paymentForm, reference: event.target.value })} placeholder="Receipt, cheque, or transaction ID" /></label>
             </div>
