@@ -3,7 +3,7 @@
 import { ArrowLeft, Plus, Search } from "lucide-react";
 import { jsPDF } from "jspdf";
 import Image from "next/image";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { clearAdminSession as clearStoredAdminSession, readJson } from "@/lib/api";
 import { downloadCsv, localToday } from "@/lib/csv";
@@ -373,6 +373,7 @@ function isStudentPage(value: unknown): value is StudentPage {
 
 export default function DashboardSection() {
   const params = useParams<{ section: string }>();
+  const searchParams = useSearchParams();
   const router = useRouter();
   const [query, setQuery] = useState("");
   const [toast, setToast] = useState("");
@@ -574,11 +575,11 @@ export default function DashboardSection() {
     }
   }
 
+  // ?search= comes from the top search box; it changes while this page stays open.
+  const searchParam = searchParams.get("search") ?? "";
   useEffect(() => {
-    if (isStudents) {
-      setQuery(new URLSearchParams(window.location.search).get("search") ?? "");
-    }
-  }, [isStudents, params.section]);
+    if (isStudents) setQuery(searchParam);
+  }, [isStudents, searchParam]);
 
   function getAge(dateOfBirth: string) {
     if (!dateOfBirth) return "";

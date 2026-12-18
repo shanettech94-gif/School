@@ -172,4 +172,26 @@ describeWithDatabase("FeesService and AttendanceService (PostgreSQL)", () => {
     ] }, teacher)).rejects.toThrow("outside your assigned class");
     expect(await prisma.attendanceRecord.count()).toBe(0);
   });
+
+  it("lets a school administrator view and correct a class register, but only with a school", async () => {
+    const admin: AuthIdentity = { email: "admin@school.test", schoolId: "SCH-1" };
+    await attendance.saveForTeacher({ date: "2026-12-01", records: [
+      { studentId: "STU-1", status: "Present" },
+      { studentId: "STU-2", status: "Present" },
+    ] }, teacher);
+
+    await attendance.saveForAdmin({ date: "2026-12-01", className: "Grade 8", division: "A", records: [
+      { studentId: "STU-1", status: "Absent" },
+      { studentId: "STU-2", status: "Present" },
+    ] }, admin);
+    const day = await attendance.findForAdmin("2026-12-01", "SCH-1", "Grade 8", "A");
+    expect(day.students.map((student) => student.status)).toEqual(["Absent", "Present"]);
+    expect((await prisma.attendanceRecord.findFirst({ where: { studentId: "STU-1" } }))?.teacherId).toBe("admin:admin@school.test");
+    expect((await attendance.getAdminMonthlyReport("2026-12", "SCH-1", "Grade 8", "A")).dates).toEqual(["2026-12-01"]);
+
+    await expect(attendance.findForAdmin("2026-12-01", undefined, "Grade 8", "A")).rejects.toThrow("school administrator");
+    await expect(attendance.findForAdmin("2026-12-01", "SCH-1", "", "A")).rejects.toThrow("Choose a class");
+    await expect(attendance.saveForAdmin({ date: "2026-12-01", className: "Grade 8", division: "A", records: [] }, { email: "root@test" }))
+      .rejects.toThrow("school administrator");
+  });
 });
