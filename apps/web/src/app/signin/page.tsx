@@ -106,7 +106,7 @@ export default function SignInPage() {
           </form>
 
           <p className={styles.demoNotice}>Sign in with your school administrator account or the Nexalys Edu Core system administrator account.</p>
-          <div className={styles.registerPrompt}><Link href="/student-login">Student Portal</Link><span> · </span><Link href="/parent-login">Parent Portal</Link></div>
+          <div className={styles.registerPrompt}><Link href="/student-login">Student Portal</Link><span> · </span><Link href="/parent-login">Parent Portal</Link><span> · </span><Link href="/teacher-attendance">Teacher attendance</Link></div>
           <div className={styles.registerPrompt}>New to Nexalys Edu Core? <Link href="/register-school">Create a school</Link></div>
         </div>
         <footer className={styles.copyright}>© 2026 Nexalys Edu Core</footer>

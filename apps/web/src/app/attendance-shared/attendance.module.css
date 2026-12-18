@@ -35,3 +35,4 @@
 .adminClassPicker select { margin-top:8px;min-width:240px;height:36px;padding:0 10px;border:1px solid #dce4f1;border-radius:8px;background:#fff;color:inherit;font-size:12px }
 :global(html[data-theme="dark"]) .adminViewButton { border-color:#3a4c68;color:#9cc0ff }
 :global(html[data-theme="dark"]) .adminClassPicker select { border-color:#34445c;background:#1b293c }
+a.adminViewButton,a.logoutButton { display:flex;align-items:center;justify-content:center;text-decoration:none }
