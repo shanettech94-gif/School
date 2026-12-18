@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Activity, BookOpen, CalendarDays, KeyRound, LogOut, WalletCards } from "lucide-react";
 import { apiErrorMessage, readJson } from "@/lib/api";
@@ -99,6 +99,7 @@ const displayDate = (value: string) => {
 export default function PortalDashboard({ role }: { role: PortalRole }) {
   const router = useRouter();
   const [payload, setPayload] = useState<PortalPayload | null>(null);
+  const childrenLoaded = useRef<PortalChild[] | null>(null);
   // A parent's chosen child survives a page reload for this browser tab.
   const [selectedStudentId, setSelectedStudentIdState] = useState(() =>
     typeof window === "undefined" || role !== "parent" ? "" : window.sessionStorage.getItem("educore-parent-selected-student") ?? "");
@@ -123,7 +124,11 @@ export default function PortalDashboard({ role }: { role: PortalRole }) {
     setAccountName(window.localStorage.getItem(`educore-${role}-name`) ?? "");
     setLoading(true);
     setError("");
-    const query = role === "parent" && selectedStudentId ? `?studentId=${encodeURIComponent(selectedStudentId)}` : "";
+    // After the first load the parent already has the children list, so only the chosen child is fetched.
+    const haveChildren = Boolean(childrenLoaded.current?.length);
+    const query = role === "parent" && selectedStudentId
+      ? `?studentId=${encodeURIComponent(selectedStudentId)}${haveChildren ? "&children=0" : ""}`
+      : "";
     void fetch(`http://localhost:3008/api/portal/dashboard${query}`, {
       headers: { Authorization: `Bearer ${token}` },
     }).then(async (response) => {
@@ -150,7 +155,8 @@ export default function PortalDashboard({ role }: { role: PortalRole }) {
       return result as PortalPayload;
     }).then((result) => {
       if (!active || !result) return;
-      setPayload(result);
+      if (result.children) childrenLoaded.current = result.children;
+      setPayload({ ...result, children: result.children ?? childrenLoaded.current ?? [] });
       if (role === "parent" && !selectedStudentId && result.selectedStudent?.profile.id) {
         setSelectedStudentId(result.selectedStudent.profile.id);
       }

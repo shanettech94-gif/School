@@ -19,7 +19,11 @@ export class PortalDataController {
   ) {}
 
   @Get("dashboard")
-  async getDashboard(@Req() request: AuthenticatedRequest, @Query("studentId") requestedStudentId?: string) {
+  async getDashboard(
+    @Req() request: AuthenticatedRequest,
+    @Query("studentId") requestedStudentId?: string,
+    @Query("children") childrenParam?: string,
+  ) {
     const user = request.user;
     const schoolId = user.schoolId!;
     if (user.role === "student") {
@@ -36,6 +40,13 @@ export class PortalDataController {
       throw new ForbiddenException("A student or parent portal account is required");
     }
     const linkedStudentIds = await this.portalAccountsService.getParentStudentIds(schoolId, user.portalAccountId);
+    // ?children=0 when switching child: the page already has the list (with photos), so only the chosen child is loaded.
+    if (childrenParam === "0" && requestedStudentId) {
+      if (!linkedStudentIds.includes(requestedStudentId)) {
+        throw new ForbiddenException("This student is not linked to your parent portal account");
+      }
+      return { role: "parent", selectedStudent: await this.getStudentDashboard(requestedStudentId, schoolId) };
+    }
     const children = (await Promise.all(linkedStudentIds
       .map((studentId) => this.studentsService.findById(studentId, schoolId))))
       .filter((student): student is NonNullable<typeof student> => Boolean(student))
