@@ -14,44 +14,40 @@ import {
   type SchoolDocumentDesigns,
 } from "../document-designs";
 import styles from "../dashboard.module.css";
-
-const institutionTypes = ["School", "College", "Other education institution"] as const;
-type InstitutionType = (typeof institutionTypes)[number];
+import { clearAdminSession, readJson, apiErrorMessage } from "@/lib/api";
+import { institutionTypes } from "@/lib/institution-types";
 
 type SchoolProfileForm = {
   institutionName: string;
-  institutionType: InstitutionType;
+  institutionType: string;
   addressLine1: string;
   addressLine2: string;
   country: string;
   state: string;
   city: string;
+  postalCode: string;
   phone: string;
   email: string;
   website: string;
   logoDataUrl: string;
 };
 
-type SchoolProfile = Omit<SchoolProfileForm, "institutionType"> & {
+type SchoolProfile = SchoolProfileForm & {
   id: string;
-  institutionType: string;
-  postalCode: string;
   documentDesigns?: SchoolDocumentDesigns;
 };
 
+/** The saved type is kept exactly as it is, even an older one that is no longer offered. */
 function toForm(profile: SchoolProfile): SchoolProfileForm {
-  const institutionType: InstitutionType =
-    profile.institutionType === "School" || profile.institutionType === "College"
-      ? profile.institutionType
-      : "Other education institution";
   return {
     institutionName: profile.institutionName,
-    institutionType,
+    institutionType: profile.institutionType,
     addressLine1: profile.addressLine1,
     addressLine2: profile.addressLine2,
     country: profile.country,
     state: profile.state,
     city: profile.city,
+    postalCode: profile.postalCode ?? "",
     phone: profile.phone,
     email: profile.email,
     website: profile.website,
@@ -95,6 +91,87 @@ async function prepareSchoolLogo(file: File) {
   }
 }
 
+/** Lets a school administrator change their own sign-in password. */
+function AdminPasswordCard() {
+  const router = useRouter();
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+
+  async function changePassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    setSuccess("");
+    if (newPassword !== confirmPassword) {
+      setError("The new passwords do not match.");
+      return;
+    }
+    const token = window.localStorage.getItem("educore-admin-token");
+    if (!token) {
+      router.replace("/signin");
+      return;
+    }
+    setSaving(true);
+    try {
+      const response = await fetch("http://localhost:3008/api/auth/change-password", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+      if (response.status === 401) {
+        clearAdminSession();
+        router.replace("/signin");
+        throw new Error("Session expired. Please sign in again.");
+      }
+      const result = await readJson(response);
+      if (!response.ok) throw new Error(apiErrorMessage(result, "Could not change the password."));
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      setSuccess("Password changed. Use the new password the next time you sign in.");
+    } catch (changeError) {
+      setError(changeError instanceof Error ? changeError.message : "Could not change the password.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section className={`${styles.card} ${styles.settingsCard}`}>
+      <div className={styles.cardHeader}>
+        <div>
+          <h2>Administrator password</h2>
+          <p>Change the password you use to sign in to this school.</p>
+        </div>
+      </div>
+      <form className={styles.settingsForm} onSubmit={changePassword}>
+        <div className={`${styles.formGrid} ${styles.settingsGrid}`}>
+          <label>
+            Current password
+            <input type="password" required autoComplete="current-password" maxLength={128} disabled={saving} value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} />
+          </label>
+          <label>
+            New password
+            <input type="password" required autoComplete="new-password" minLength={12} maxLength={128} disabled={saving} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} placeholder="At least 12 characters" />
+          </label>
+          <label>
+            Confirm new password
+            <input type="password" required autoComplete="new-password" minLength={12} maxLength={128} disabled={saving} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} />
+          </label>
+        </div>
+        {error && <p className={styles.settingsError} role="alert">{error}</p>}
+        {success && <p className={styles.settingsSuccess} role="status">{success}</p>}
+        <div className={styles.settingsActions}>
+          <button type="submit" className={styles.primaryButton} disabled={saving}>{saving ? "Changing..." : "Change password"}</button>
+        </div>
+      </form>
+    </section>
+  );
+}
+
 export default function SchoolSettings() {
   const router = useRouter();
   const [profile, setProfile] = useState<SchoolProfile | null>(null);
@@ -125,11 +202,7 @@ export default function SchoolSettings() {
 
     const controller = new AbortController();
     const clearSession = () => {
-      window.localStorage.removeItem("educore-admin-token");
-      window.localStorage.removeItem("educore-admin-email");
-      window.localStorage.removeItem("educore-admin-name");
-      window.localStorage.removeItem("educore-school-id");
-      window.localStorage.removeItem("educore-school-name");
+      clearAdminSession();
       router.replace("/signin");
     };
 
@@ -143,7 +216,7 @@ export default function SchoolSettings() {
           throw new Error("Session expired. Please sign in again.");
         }
         if (!response.ok) throw new Error("Could not load school details.");
-        return response.json() as Promise<SchoolProfile>;
+        return readJson<SchoolProfile>(response);
       })
       .then((schoolProfile) => {
         if (controller.signal.aborted) return;
@@ -225,22 +298,15 @@ export default function SchoolSettings() {
         body: JSON.stringify({ ...form, documentDesigns }),
       });
       if (response.status === 401) {
-        window.localStorage.removeItem("educore-admin-token");
-        window.localStorage.removeItem("educore-admin-email");
-        window.localStorage.removeItem("educore-admin-name");
-        window.localStorage.removeItem("educore-school-id");
-        window.localStorage.removeItem("educore-school-name");
+        clearAdminSession();
         router.replace("/signin");
         throw new Error("Session expired. Please sign in again.");
       }
 
-      if (!response.ok) {
-        const result = await response.json() as { message?: string | string[] };
-        const message = Array.isArray(result.message) ? result.message.join(", ") : result.message;
-        throw new Error(message || "Could not save school details.");
-      }
+      const result = await readJson(response);
+      if (!response.ok) throw new Error(apiErrorMessage(result, "Could not save school details."));
 
-      const updatedProfile = await response.json() as SchoolProfile;
+      const updatedProfile = result as unknown as SchoolProfile;
       setProfile(updatedProfile);
       setForm(toForm(updatedProfile));
       setDocumentDesigns(getDocumentDesigns(updatedProfile.documentDesigns));
@@ -274,20 +340,13 @@ export default function SchoolSettings() {
         body: JSON.stringify({ ...toForm(profile), documentDesigns }),
       });
       if (response.status === 401) {
-        window.localStorage.removeItem("educore-admin-token");
-        window.localStorage.removeItem("educore-admin-email");
-        window.localStorage.removeItem("educore-admin-name");
-        window.localStorage.removeItem("educore-school-id");
-        window.localStorage.removeItem("educore-school-name");
+        clearAdminSession();
         router.replace("/signin");
         throw new Error("Session expired. Please sign in again.");
       }
-      if (!response.ok) {
-        const result = await response.json() as { message?: string | string[] };
-        const message = Array.isArray(result.message) ? result.message.join(", ") : result.message;
-        throw new Error(message || "Could not save document designs.");
-      }
-      const updatedProfile = await response.json() as SchoolProfile;
+      const result = await readJson(response);
+      if (!response.ok) throw new Error(apiErrorMessage(result, "Could not save document designs."));
+      const updatedProfile = result as unknown as SchoolProfile;
       setProfile(updatedProfile);
       setDocumentDesigns(getDocumentDesigns(updatedProfile.documentDesigns));
       if (!editing) setForm(toForm(updatedProfile));
@@ -346,7 +405,8 @@ export default function SchoolSettings() {
             </label>
             <label>
               Type of institution
-              <select required disabled={!editing || saving} value={form.institutionType} onChange={(event) => updateField("institutionType", event.target.value as InstitutionType)}>
+              <select required disabled={!editing || saving} value={form.institutionType} onChange={(event) => updateField("institutionType", event.target.value)}>
+                {(institutionTypes as readonly string[]).includes(form.institutionType) ? null : <option value={form.institutionType}>{form.institutionType}</option>}
                 {institutionTypes.map((type) => <option key={type} value={type}>{type}</option>)}
               </select>
             </label>
@@ -382,6 +442,10 @@ export default function SchoolSettings() {
               City
               <input required maxLength={100} disabled={!editing || saving} value={form.city} onChange={(event) => updateField("city", event.target.value)} />
             </label>
+            <label>
+              PIN / Postal code
+              <input required maxLength={20} disabled={!editing || saving} value={form.postalCode} onChange={(event) => updateField("postalCode", event.target.value)} />
+            </label>
           </div>
 
           {error && <p className={styles.settingsError} role="alert">{error}</p>}
@@ -396,6 +460,7 @@ export default function SchoolSettings() {
         </form>
       )}
     </section>
+    {profile && <AdminPasswordCard />}
     {profile && (
       <section className={`${styles.card} ${styles.designStudioCard}`}>
         <div className={styles.cardHeader}>

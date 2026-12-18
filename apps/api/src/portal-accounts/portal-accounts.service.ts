@@ -235,6 +235,57 @@ export class PortalAccountsService {
     return accounts.map((account) => this.toPublicAccount(account));
   }
 
+  /**
+   * One page of accounts for the admin list. `matchingStudentIds` (from a student search) also matches accounts
+   * linked to those students; `classStudentIds` limits the list to accounts linked to students of one class.
+   */
+  async findPage(schoolId: string | undefined, query: {
+    page: number; pageSize: number; search?: string; matchingStudentIds?: string[]; classStudentIds?: string[];
+  }) {
+    const linkedTo = (ids: string[]): Prisma.PortalAccountWhereInput[] => [
+      { studentId: { in: ids } },
+      { linkedStudents: { some: { studentId: { in: ids } } } },
+    ];
+    const and: Prisma.PortalAccountWhereInput[] = [];
+    const search = query.search?.trim().slice(0, 100);
+    if (search) {
+      and.push({ OR: [
+        { name: { contains: search, mode: "insensitive" } },
+        { username: { contains: search, mode: "insensitive" } },
+        ...linkedTo(query.matchingStudentIds ?? []),
+      ] });
+    }
+    if (query.classStudentIds) and.push({ OR: linkedTo(query.classStudentIds) });
+    const where: Prisma.PortalAccountWhereInput = { schoolId, ...(and.length ? { AND: and } : {}) };
+    const [total, accounts] = await this.prisma.$transaction([
+      this.prisma.portalAccount.count({ where }),
+      this.prisma.portalAccount.findMany({
+        where,
+        include: ACCOUNT_WITH_LINKS,
+        orderBy: [{ name: "asc" }, { id: "asc" }],
+        skip: (query.page - 1) * query.pageSize,
+        take: query.pageSize,
+      }),
+    ]);
+    return { items: accounts.map((account) => this.toPublicAccount(account)), total, page: query.page, pageSize: query.pageSize };
+  }
+
+  /** Counts for the admin page cards. */
+  async countSummary(schoolId: string | undefined) {
+    const [studentAccounts, parentAccounts, activeAccounts] = await Promise.all([
+      this.prisma.portalAccount.count({ where: { schoolId, role: "student" } }),
+      this.prisma.portalAccount.count({ where: { schoolId, role: "parent" } }),
+      this.prisma.portalAccount.count({ where: { schoolId, status: "Active" } }),
+    ]);
+    return { studentAccounts, parentAccounts, activeAccounts };
+  }
+
+  /** IDs of students that already have a student login. */
+  async studentIdsWithAccounts(schoolId: string | undefined) {
+    const rows = await this.prisma.portalAccount.findMany({ where: { schoolId, role: "student", studentId: { not: null } }, select: { studentId: true } });
+    return rows.map((row) => row.studentId!);
+  }
+
   async getParentStudentIds(schoolId: string, parentAccountId: string) {
     const account = await this.prisma.portalAccount.findFirst({
       where: { schoolId, id: parentAccountId, role: "parent" },

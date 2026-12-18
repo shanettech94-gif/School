@@ -185,6 +185,50 @@ export class StudentsService {
       .sort((left, right) => right.count - left.count || left.course.localeCompare(right.course));
   }
 
+  /** One page of a school's students not in `excludeIds` (e.g. students without a portal login), by name. */
+  async findPageExcluding(schoolId: string | undefined, excludeIds: string[], query: PageQuery & { search?: string }): Promise<Page<StudentSummary>> {
+    const search = query.search?.trim().slice(0, 100);
+    const where: Prisma.StudentWhereInput = {
+      schoolId,
+      id: { notIn: excludeIds },
+      ...(search ? { OR: [
+        { name: { contains: search, mode: "insensitive" } },
+        { admissionNo: { contains: search, mode: "insensitive" } },
+      ] } : {}),
+    };
+    const [total, rows] = await this.prisma.$transaction([
+      this.prisma.student.count({ where }),
+      this.prisma.student.findMany({
+        where,
+        select: { id: true, name: true, admissionNo: true, course: true, division: true, status: true },
+        orderBy: [{ name: "asc" }, { id: "asc" }],
+        skip: (query.page - 1) * query.pageSize,
+        take: query.pageSize,
+      }),
+    ]);
+    return { items: rows.map((row) => ({ ...row, status: row.status === "Pending" ? "Pending" : "Active" })), total, page: query.page, pageSize: query.pageSize };
+  }
+
+  /** IDs of a school's students matching a name / admission-number search and/or a class and division. */
+  async findIdsMatching(schoolId: string | undefined, filter: { search?: string; course?: string; division?: string }) {
+    const search = filter.search?.trim().slice(0, 100);
+    const rows = await this.prisma.student.findMany({
+      where: {
+        schoolId,
+        ...(filter.course !== undefined ? { course: filter.course } : {}),
+        ...(filter.division !== undefined ? { division: filter.division } : {}),
+        ...(search ? {
+          OR: [
+            { name: { contains: search, mode: "insensitive" } },
+            { admissionNo: { contains: search, mode: "insensitive" } },
+          ],
+        } : {}),
+      },
+      select: { id: true },
+    });
+    return rows.map((row) => row.id);
+  }
+
   async findSummariesByIds(ids: string[], schoolId?: string): Promise<StudentSummary[]> {
     if (!ids.length) return [];
     const rows = await this.prisma.student.findMany({ where: { id: { in: ids }, schoolId }, select: SUMMARY_SELECT });

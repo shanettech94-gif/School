@@ -24,6 +24,7 @@ import {
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
+import { clearAdminSession, clearTeacherSession } from "@/lib/api";
 import { ThemeToggle } from "../theme";
 import styles from "./dashboard-shell.module.css";
 
@@ -88,14 +89,16 @@ export default function DashboardShell({ children }: Readonly<{ children: ReactN
       router.push(section.href);
       return;
     }
-    setMessage(`No dashboard section matches "${search.trim()}".`);
-    window.setTimeout(() => setMessage(""), 2600);
+    // Not a section name: look it up as a student (name, admission number or class).
+    setMessage("");
+    setSearch("");
+    router.push(`/dashboard/students?search=${encodeURIComponent(search.trim())}`);
   }
 
   function signOut() {
-    for (const key of ["educore-admin-token", "educore-admin-email", "educore-admin-name", "educore-school-id", "educore-school-name"]) {
-      window.localStorage.removeItem(key);
-    }
+    // Sign out everyone using this browser tab: the administrator and any class teacher on the Attendance page.
+    clearAdminSession();
+    clearTeacherSession();
     router.replace("/signin");
   }
 
@@ -174,7 +177,7 @@ export default function DashboardShell({ children }: Readonly<{ children: ReactN
           </button>
           <form className={styles.search} onSubmit={submitSearch}>
             <Search size={18} />
-            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search dashboard pages..." aria-label="Search dashboard pages" />
+            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Go to a page or find a student..." aria-label="Go to a page or find a student" />
             {message && <span className={styles.searchMessage} role="status">{message}</span>}
           </form>
           <div className={styles.actions}>

@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage, clearAdminSession, readJson } from "@/lib/api";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, KeyRound, Link2, LockKeyhole, RefreshCw, ShieldCheck, UserRound, Users } from "lucide-react";
@@ -12,8 +13,6 @@ type Student = {
   admissionNo: string;
   course: string;
   division: string;
-  portalGuardianName: string;
-  guardianPhone: string;
 };
 
 type PortalAccount = {
@@ -28,6 +27,8 @@ type PortalAccount = {
   lastLoginAt?: string;
   studentId?: string;
   linkedStudentIds?: string[];
+  /** Name details of the linked students, sent with each page of accounts. */
+  linkedStudents?: Student[];
 };
 
 type PortalCredentials = {
@@ -37,76 +38,130 @@ type PortalCredentials = {
 
 type CredentialReveal = { name: string; username: string; temporaryPassword: string; role: "student" | "parent"; loginUrl: string } | PortalCredentials;
 
+const PAGE_SIZE = 25;
+
+/** Previous / next buttons for a paged list. */
+function Pager({ page, total, onPage }: { page: number; total: number; onPage: (page: number) => void }) {
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  if (pages <= 1) return null;
+  return (
+    <div className={styles.pager}>
+      <button type="button" className={styles.secondaryButton} disabled={page <= 1} onClick={() => onPage(page - 1)}>Previous</button>
+      <span>Page {page} of {pages}</span>
+      <button type="button" className={styles.secondaryButton} disabled={page >= pages} onClick={() => onPage(page + 1)}>Next</button>
+    </div>
+  );
+}
+
 const dateTime = (value?: string) => value ? new Date(value).toLocaleString() : "Never";
 
 export default function PortalAccountsPage() {
   const router = useRouter();
+  // Accounts, and students without logins, are loaded one page at a time; the API does the filtering.
   const [accounts, setAccounts] = useState<PortalAccount[]>([]);
-  const [students, setStudents] = useState<Student[]>([]);
+  const [accountTotal, setAccountTotal] = useState(0);
+  const [accountPage, setAccountPage] = useState(1);
+  const [summary, setSummary] = useState({ studentAccounts: 0, parentAccounts: 0, activeAccounts: 0, studentsWithoutLogin: 0 });
+  const [missingAccounts, setMissingAccounts] = useState<Student[]>([]);
+  const [missingPage, setMissingPage] = useState(1);
+  const [courses, setCourses] = useState<Array<{ name: string; divisions?: string[] }>>([]);
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [classFilter, setClassFilter] = useState("all");
   const [divisionFilter, setDivisionFilter] = useState("all");
   const [loading, setLoading] = useState(true);
+  const [reloadKey, setReloadKey] = useState(0);
   const [workingId, setWorkingId] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [credentials, setCredentials] = useState<CredentialReveal | null>(null);
   const [linkParent, setLinkParent] = useState<PortalAccount | null>(null);
   const [linkStudentId, setLinkStudentId] = useState("");
+  const [linkQuery, setLinkQuery] = useState("");
+  const [linkOptions, setLinkOptions] = useState<Student[]>([]);
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(() => setReloadKey((key) => key + 1), []);
+
+  const apiGet = useCallback(async <T,>(path: string, signal?: AbortSignal): Promise<T> => {
     const token = window.localStorage.getItem("educore-admin-token");
     if (!token) {
       router.replace("/signin");
-      return;
+      throw new Error("Sign in to continue.");
     }
-    setLoading(true);
-    setError("");
-    try {
-      const headers = { Authorization: `Bearer ${token}` };
-      const [accountsResponse, studentsResponse] = await Promise.all([
-        fetch("http://localhost:3008/api/portal-accounts", { headers }),
-        fetch("http://localhost:3008/api/students", { headers }),
-      ]);
-      if (accountsResponse.status === 401 || studentsResponse.status === 401) {
-        window.localStorage.removeItem("educore-admin-token");
-        router.replace("/signin");
-        throw new Error("Your administrator session expired.");
-      }
-      const accountData = await accountsResponse.json() as PortalAccount[] | { message?: string | string[] };
-      const studentData = await studentsResponse.json() as Student[] | { message?: string | string[] };
-      if (!accountsResponse.ok || !studentsResponse.ok || !Array.isArray(accountData) || !Array.isArray(studentData)) {
-        const accountMessage = "message" in accountData ? accountData.message : undefined;
-        const studentMessage = "message" in studentData ? studentData.message : undefined;
-        const message = accountMessage ?? studentMessage;
-        throw new Error(Array.isArray(message) ? message.join(", ") : message || "Could not load portal accounts.");
-      }
-      setAccounts(accountData);
-      setStudents(studentData);
-    } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : "Could not load portal accounts.");
-    } finally {
-      setLoading(false);
+    const response = await fetch(`http://localhost:3008/api${path}`, { headers: { Authorization: `Bearer ${token}` }, signal });
+    if (response.status === 401) {
+      clearAdminSession();
+      router.replace("/signin");
+      throw new Error("Your administrator session expired.");
     }
+    const result = await readJson(response);
+    if (!response.ok) throw new Error(apiErrorMessage(result, "Could not load portal accounts."));
+    return result as T;
   }, [router]);
 
-  useEffect(() => { void loadData(); }, [loadData]);
+  useEffect(() => {
+    apiGet<Array<{ name: string; divisions?: string[] }>>("/courses")
+      .then(setCourses)
+      .catch((loadError: unknown) => setError(loadError instanceof Error ? loadError.message : "Could not load classes."));
+  }, [apiGet]);
 
-  const studentById = useMemo(() => new Map(students.map((student) => [student.id, student])), [students]);
-  const classes = useMemo(() => [...new Set(students.map((student) => student.course).filter(Boolean))].sort(), [students]);
-  const divisions = useMemo(() => [...new Set(students
-    .filter((student) => classFilter === "all" || student.course === classFilter)
-    .map((student) => student.division).filter(Boolean))].sort(), [students, classFilter]);
-  const studentAccountIds = new Set(accounts.filter((account) => account.role === "student").map((account) => account.studentId));
-  const missingAccounts = students.filter((student) => !studentAccountIds.has(student.id));
-  const filteredAccounts = accounts.filter((account) => {
-    const childIds = account.role === "student" ? [account.studentId ?? ""] : account.linkedStudentIds ?? [];
-    const linkedStudents = childIds.map((id) => studentById.get(id)).filter((student): student is Student => Boolean(student));
-    const searchable = `${account.name} ${account.username} ${linkedStudents.map((student) => `${student.name} ${student.admissionNo}`).join(" ")}`.toLowerCase();
-    const classMatches = classFilter === "all" || linkedStudents.some((student) => student.course === classFilter);
-    const divisionMatches = divisionFilter === "all" || linkedStudents.some((student) => student.division === divisionFilter);
-    return searchable.includes(search.trim().toLowerCase()) && classMatches && divisionMatches;
-  });
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(search), 300);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  useEffect(() => setAccountPage(1), [debouncedSearch, classFilter, divisionFilter]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const params = new URLSearchParams({ page: String(accountPage), pageSize: String(PAGE_SIZE) });
+    if (debouncedSearch.trim()) params.set("search", debouncedSearch.trim());
+    if (classFilter !== "all") params.set("className", classFilter);
+    if (classFilter !== "all" && divisionFilter !== "all") params.set("division", divisionFilter);
+    setLoading(true);
+    setError("");
+    Promise.all([
+      apiGet<{ items: PortalAccount[]; total: number }>(`/portal-accounts/page?${params}`, controller.signal),
+      apiGet<typeof summary>("/portal-accounts/summary", controller.signal),
+      apiGet<{ items: Student[] }>(`/portal-accounts/students-without-login?page=${missingPage}&pageSize=${PAGE_SIZE}`, controller.signal),
+    ])
+      .then(([page, counts, missing]) => {
+        setAccounts(page.items);
+        setAccountTotal(page.total);
+        setSummary(counts);
+        setMissingAccounts(missing.items);
+      })
+      .catch((loadError: unknown) => {
+        if (!controller.signal.aborted) setError(loadError instanceof Error ? loadError.message : "Could not load portal accounts.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [apiGet, accountPage, missingPage, debouncedSearch, classFilter, divisionFilter, reloadKey]);
+
+  // "Link a student" searches as you type instead of listing every student.
+  useEffect(() => {
+    if (!linkParent) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      const params = new URLSearchParams({ page: "1", pageSize: "20", search: linkQuery.trim() });
+      apiGet<{ items: Student[] }>(`/students?${params}`, controller.signal)
+        .then((result) => setLinkOptions(result.items.filter((student) => !(linkParent.linkedStudentIds ?? []).includes(student.id))))
+        .catch((searchError: unknown) => {
+          if (!controller.signal.aborted) setError(searchError instanceof Error ? searchError.message : "Could not search students.");
+        });
+    }, 250);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [apiGet, linkParent, linkQuery]);
+
+  const classes = useMemo(() => [...new Set(courses.map((course) => course.name))].sort(), [courses]);
+  const divisions = useMemo(() => [...new Set(courses
+    .filter((course) => classFilter === "all" || course.name === classFilter)
+    .flatMap((course) => course.divisions ?? []))].sort(), [courses, classFilter]);
 
   async function updateStatus(account: PortalAccount) {
     const status = account.status === "Active" ? "Inactive" : "Active";
@@ -235,7 +290,7 @@ export default function PortalAccountsPage() {
       headers: { Authorization: `Bearer ${token}`, ...(body ? { "Content-Type": "application/json" } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
-    const result = await response.json() as { message?: string | string[] };
+    const result = await readJson<{ message?: string | string[] }>(response);
     if (!response.ok) {
       const message = Array.isArray(result.message) ? result.message.join(", ") : result.message;
       throw new Error(message || "Request failed.");
@@ -255,10 +310,10 @@ export default function PortalAccountsPage() {
       {notice && <div className={styles.noticeBanner} role="status">{notice}<button onClick={() => setNotice("")} aria-label="Dismiss">×</button></div>}
 
       <section className={styles.metrics}>
-        <article><span>Student accounts</span><strong>{accounts.filter((account) => account.role === "student").length}</strong></article>
-        <article><span>Parent accounts</span><strong>{accounts.filter((account) => account.role === "parent").length}</strong></article>
-        <article><span>Active accounts</span><strong>{accounts.filter((account) => account.status === "Active").length}</strong></article>
-        <article><span>Students without logins</span><strong>{missingAccounts.length}</strong></article>
+        <article><span>Student accounts</span><strong>{summary.studentAccounts}</strong></article>
+        <article><span>Parent accounts</span><strong>{summary.parentAccounts}</strong></article>
+        <article><span>Active accounts</span><strong>{summary.activeAccounts}</strong></article>
+        <article><span>Students without logins</span><strong>{summary.studentsWithoutLogin}</strong></article>
       </section>
 
       <section className={styles.workspace}>
@@ -273,9 +328,8 @@ export default function PortalAccountsPage() {
           <div className={styles.tableWrap}>
             <table>
               <thead><tr><th>Account</th><th>Portal / username</th><th>Linked students</th><th>Status</th><th>Last login</th><th>Actions</th></tr></thead>
-              <tbody>{filteredAccounts.map((account) => {
-                const linkedIds = account.role === "student" ? [account.studentId ?? ""] : account.linkedStudentIds ?? [];
-                const linkedStudents = linkedIds.map((id) => studentById.get(id)).filter((student): student is Student => Boolean(student));
+              <tbody>{accounts.map((account) => {
+                const linkedStudents = account.linkedStudents ?? [];
                 return (
                   <tr key={account.id}>
                     <td><div className={styles.accountIdentity}><div className={styles.accountIcon}>{account.role === "student" ? <UserRound size={16} /> : <Users size={16} />}</div><div><strong>{account.name}</strong><small>{account.role === "student" ? "Student account" : "Parent account"} · created {dateTime(account.createdAt)}</small></div></div></td>
@@ -284,7 +338,7 @@ export default function PortalAccountsPage() {
                     <td><span className={`${styles.status} ${account.status === "Active" ? styles.active : styles.inactive}`}>{account.status}</span></td>
                     <td>{dateTime(account.lastLoginAt)}</td>
                     <td><div className={styles.actions}>
-                      {account.role === "parent" && <button onClick={() => { setLinkParent(account); setLinkStudentId(""); }} title="Link another student"><Link2 size={14} /> Link</button>}
+                      {account.role === "parent" && <button onClick={() => { setLinkParent(account); setLinkStudentId(""); setLinkQuery(""); setLinkOptions([]); }} title="Link another student"><Link2 size={14} /> Link</button>}
                       <button onClick={() => { void resetPassword(account); }} disabled={workingId === account.id} title="Generate a one-time temporary password"><KeyRound size={14} /> Reset</button>
                       <button className={account.status === "Active" ? styles.deactivate : ""} onClick={() => { void updateStatus(account); }} disabled={workingId === account.id}><LockKeyhole size={14} /> {account.status === "Active" ? "Deactivate" : "Activate"}</button>
                     </div></td>
@@ -292,7 +346,8 @@ export default function PortalAccountsPage() {
                 );
               })}</tbody>
             </table>
-            {!filteredAccounts.length && <div className={styles.emptyState}>{accounts.length ? "No accounts match your filters." : "No student or parent portal accounts have been generated."}</div>}
+            {!accounts.length && <div className={styles.emptyState}>{summary.studentAccounts + summary.parentAccounts ? "No accounts match your filters." : "No student or parent portal accounts have been generated."}</div>}
+            <Pager page={accountPage} total={accountTotal} onPage={setAccountPage} />
           </div>
         )}
       </section>
@@ -300,6 +355,7 @@ export default function PortalAccountsPage() {
       <section className={styles.missingSection}>
         <div><h2>Students without portal accounts</h2><p>Existing students can be provisioned after their primary guardian name and mobile are added to the admission record.</p></div>
         {missingAccounts.length ? <div className={styles.missingList}>{missingAccounts.map((student) => <div key={student.id}><span><strong>{student.name}</strong><small>{student.admissionNo} · {student.course}{student.division ? `-${student.division}` : ""}</small></span><button className={styles.secondaryButton} onClick={() => { void generateAccounts(student); }} disabled={workingId === student.id}><ShieldCheck size={14} /> Generate accounts</button></div>)}</div> : <div className={styles.successNote}>Every listed student has a student portal login.</div>}
+        <Pager page={missingPage} total={summary.studentsWithoutLogin} onPage={setMissingPage} />
       </section>
 
       {linkParent && (
@@ -307,7 +363,8 @@ export default function PortalAccountsPage() {
           <section className={styles.modal} role="dialog" aria-modal="true" aria-labelledby="link-child-title" onMouseDown={(event) => event.stopPropagation()}>
             <h2 id="link-child-title">Link a student to {linkParent.name}</h2>
             <p>Only students in this school can be linked. The parent account will gain access to this student’s portal records.</p>
-            <label>Student<select value={linkStudentId} onChange={(event) => setLinkStudentId(event.target.value)}><option value="">Select a student</option>{students.filter((student) => !(linkParent.linkedStudentIds ?? []).includes(student.id)).map((student) => <option key={student.id} value={student.id}>{student.name} · {student.admissionNo} · {student.course}{student.division ? `-${student.division}` : ""}</option>)}</select></label>
+            <label>Find student<input type="search" value={linkQuery} onChange={(event) => setLinkQuery(event.target.value)} placeholder="Type a name, admission number or class" maxLength={100} /></label>
+            <label>Student<select value={linkStudentId} onChange={(event) => setLinkStudentId(event.target.value)}><option value="">{linkOptions.length ? "Select a student" : "No students match"}</option>{linkOptions.map((student) => <option key={student.id} value={student.id}>{student.name} · {student.admissionNo} · {student.course}{student.division ? `-${student.division}` : ""}</option>)}</select></label>
             <div className={styles.modalActions}><button className={styles.secondaryButton} onClick={() => setLinkParent(null)}>Cancel</button><button className={styles.primaryButton} onClick={() => { void linkStudent(); }} disabled={!linkStudentId || workingId === linkParent.id}>Link student</button></div>
           </section>
         </div>

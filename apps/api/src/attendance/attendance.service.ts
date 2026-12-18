@@ -19,6 +19,8 @@ export type AttendanceBatchInput = {
 
 const statuses: AttendanceStatus[] = ["Present", "Absent", "Sick Leave", "Leave"];
 
+type ClassScope = { schoolId: string; assignedClass: string; division: string };
+
 @Injectable()
 export class AttendanceService {
   constructor(
@@ -28,7 +30,16 @@ export class AttendanceService {
 
   async findForTeacher(date: string, teacher: AuthIdentity) {
     this.validateDate(date);
-    const { schoolId, assignedClass, division } = this.requireTeacherScope(teacher);
+    return this.findForClass(date, this.requireTeacherScope(teacher));
+  }
+
+  /** A school administrator viewing any class's register. */
+  async findForAdmin(date: string, schoolId: string | undefined, className: unknown, division: unknown) {
+    this.validateDate(date);
+    return this.findForClass(date, this.requireAdminScope(schoolId, className, division));
+  }
+
+  private async findForClass(date: string, { schoolId, assignedClass, division }: ClassScope) {
     const [roster, records] = await Promise.all([
       this.studentsService.findClassRoster(schoolId, assignedClass, division),
       this.prisma.attendanceRecord.findMany({
@@ -60,7 +71,18 @@ export class AttendanceService {
     if (className !== scope.assignedClass || division !== scope.division) {
       throw new ForbiddenException("Monthly reports are only available for your assigned class");
     }
+    return this.monthlyReportForClass(month, scope);
+  }
 
+  /** A school administrator's monthly report for any class. */
+  async getAdminMonthlyReport(month: string, schoolId: string | undefined, className: unknown, division: unknown) {
+    if (typeof month !== "string" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+      throw new BadRequestException("Choose a valid attendance month");
+    }
+    return this.monthlyReportForClass(month, this.requireAdminScope(schoolId, className, division));
+  }
+
+  private async monthlyReportForClass(month: string, scope: ClassScope) {
     const [roster, monthRecords] = await Promise.all([
       this.studentsService.findClassRoster(scope.schoolId, scope.assignedClass, scope.division),
       this.prisma.attendanceRecord.findMany({
@@ -131,11 +153,24 @@ export class AttendanceService {
   }
 
   async saveForTeacher(input: AttendanceBatchInput, teacher: AuthIdentity) {
+    const scope = this.requireTeacherScope(teacher);
+    return this.saveForClass(input, scope, scope.teacherId);
+  }
+
+  /** A school administrator correcting any class's register; saved as marked by "admin:<email>". */
+  async saveForAdmin(input: AttendanceBatchInput & { className?: unknown; division?: unknown }, admin: AuthIdentity) {
+    if (!input || typeof input !== "object" || Array.isArray(input)) {
+      throw new BadRequestException("Attendance details are required");
+    }
+    const scope = this.requireAdminScope(admin.schoolId, input.className, input.division);
+    return this.saveForClass(input, scope, `admin:${admin.email}`);
+  }
+
+  private async saveForClass(input: AttendanceBatchInput, { schoolId, assignedClass, division }: ClassScope, teacherId: string) {
     if (!input || typeof input !== "object" || Array.isArray(input)) {
       throw new BadRequestException("Attendance details are required");
     }
     this.validateDate(input.date);
-    const { schoolId, teacherId, assignedClass, division } = this.requireTeacherScope(teacher);
     const roster = await this.studentsService.findClassRoster(schoolId, assignedClass, division);
     if (!Array.isArray(input.records)) throw new BadRequestException("Attendance records are required");
     if (input.records.length !== roster.length) {
@@ -177,6 +212,17 @@ export class AttendanceService {
     ]);
 
     return { date: input.date, className: assignedClass, division, marked: rows.length, updatedAt: updatedAt.toISOString() };
+  }
+
+  private requireAdminScope(schoolId: string | undefined, className: unknown, division: unknown): ClassScope {
+    if (!schoolId) throw new BadRequestException("Sign in with a school administrator account to manage attendance");
+    if (typeof className !== "string" || !className.trim() || className.length > 120) {
+      throw new BadRequestException("Choose a class");
+    }
+    if (typeof division !== "string" || !division.trim() || division.length > 40) {
+      throw new BadRequestException("Choose a division");
+    }
+    return { schoolId, assignedClass: className, division };
   }
 
   private requireTeacherScope(teacher: AuthIdentity) {

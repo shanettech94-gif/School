@@ -19,6 +19,16 @@ export type CreateFeeInput = {
   validTo?: string;
 };
 
+export type FeePageQuery = {
+  month: string;
+  page: number;
+  pageSize: number;
+  search?: string;
+  className?: string;
+  division?: string;
+  status?: "paid" | "partial" | "unpaid";
+};
+
 export type RecordFeePaymentInput = {
   amount: number;
   paidAt: string;
@@ -97,6 +107,89 @@ export class FeesService {
       orderBy: [{ dueDate: "asc" }, { createdAt: "desc" }, { id: "asc" }],
     });
     return this.withStudentsAndBalances(rows, schoolId);
+  }
+
+  /**
+   * One page of a month's invoices for the Fees page, filtered in the database:
+   * search (invoice ID, description, category, student name or admission no.), class + division, and status.
+   */
+  async findPage(schoolId: string | undefined, query: FeePageQuery) {
+    const where: Prisma.FeeWhereInput = { schoolId: schoolId ?? null, dueDate: { startsWith: query.month } };
+    const and: Prisma.FeeWhereInput[] = [];
+    if (query.className !== undefined) {
+      const ids = await this.studentsService.findIdsMatching(schoolId, { course: query.className, division: query.division });
+      and.push({ studentId: { in: ids } });
+    }
+    const search = query.search?.trim().slice(0, 100);
+    if (search) {
+      const ids = await this.studentsService.findIdsMatching(schoolId, { search });
+      and.push({ OR: [
+        { id: { contains: search, mode: "insensitive" } },
+        { description: { contains: search, mode: "insensitive" } },
+        { category: { contains: search, mode: "insensitive" } },
+        { studentId: { in: ids } },
+      ] });
+    }
+    if (query.status === "paid") and.push({ paidAmount: { gte: this.prisma.fee.fields.amount } });
+    if (query.status === "partial") and.push({ paidAmount: { gt: 0, lt: this.prisma.fee.fields.amount } });
+    if (query.status === "unpaid") and.push({ paidAmount: { equals: 0 } });
+    if (and.length) where.AND = and;
+    const [total, rows] = await this.prisma.$transaction([
+      this.prisma.fee.count({ where }),
+      this.prisma.fee.findMany({
+        where,
+        include: WITH_PAYMENTS,
+        orderBy: [{ dueDate: "asc" }, { createdAt: "desc" }, { id: "asc" }],
+        skip: (query.page - 1) * query.pageSize,
+        take: query.pageSize,
+      }),
+    ]);
+    return { items: await this.withStudentsAndBalances(rows, schoolId), total, page: query.page, pageSize: query.pageSize };
+  }
+
+  /** The Fees page's month totals, computed in the database. */
+  async getMonthSummary(schoolId: string | undefined, month: string, today: string) {
+    const scope = { schoolId: schoolId ?? null };
+    const [billed, collected, overdue] = await Promise.all([
+      this.prisma.fee.aggregate({ where: { ...scope, dueDate: { startsWith: month } }, _sum: { amount: true, paidAmount: true } }),
+      this.prisma.feePayment.aggregate({ where: { ...scope, paidAt: { startsWith: month } }, _sum: { amount: true } }),
+      this.prisma.fee.count({ where: { ...scope, dueDate: { lt: today }, paidAmount: { lt: this.prisma.fee.fields.amount } } }),
+    ]);
+    const billedCents = this.toCents(billed._sum.amount?.toNumber() ?? 0);
+    const paidCents = this.toCents(billed._sum.paidAmount?.toNumber() ?? 0);
+    return {
+      billed: billedCents / 100,
+      collected: collected._sum.amount?.toNumber() ?? 0,
+      outstanding: Math.max(0, billedCents - paidCents) / 100,
+      overdue,
+    };
+  }
+
+  /** Newest invoices first, one page at a time (Fees page history). */
+  async findInvoiceHistory(schoolId: string | undefined, page: { page: number; pageSize: number }) {
+    const where = { schoolId: schoolId ?? null };
+    const [total, rows] = await this.prisma.$transaction([
+      this.prisma.fee.count({ where }),
+      this.prisma.fee.findMany({ where, include: WITH_PAYMENTS, orderBy: [{ createdAt: "desc" }, { id: "asc" }], skip: (page.page - 1) * page.pageSize, take: page.pageSize }),
+    ]);
+    return { items: await this.withStudentsAndBalances(rows, schoolId), total, page: page.page, pageSize: page.pageSize };
+  }
+
+  /** Newest payments first, each with its invoice, one page at a time (Fees page receipts). */
+  async findReceiptHistory(schoolId: string | undefined, page: { page: number; pageSize: number }) {
+    const where = { schoolId: schoolId ?? null };
+    const [total, payments] = await this.prisma.$transaction([
+      this.prisma.feePayment.count({ where }),
+      this.prisma.feePayment.findMany({ where, select: { id: true, feeId: true }, orderBy: [{ paidAt: "desc" }, { createdAt: "desc" }, { id: "desc" }], skip: (page.page - 1) * page.pageSize, take: page.pageSize }),
+    ]);
+    const feeRows = await this.prisma.fee.findMany({ where: { id: { in: [...new Set(payments.map((payment) => payment.feeId))] } }, include: WITH_PAYMENTS });
+    const fees = new Map((await this.withStudentsAndBalances(feeRows, schoolId)).map((fee) => [fee.id, fee]));
+    const items = payments.flatMap((payment) => {
+      const fee = fees.get(payment.feeId);
+      const record = fee?.payments.find((entry) => entry.id === payment.id);
+      return fee && record ? [{ fee, payment: record }] : [];
+    });
+    return { items, total, page: page.page, pageSize: page.pageSize };
   }
 
   /** Fees of one student (parent/student portal). */
@@ -272,6 +365,9 @@ export class FeesService {
     }
     this.validateAmount(input.amount);
     this.validateDate(input.paidAt, "Enter a valid payment date");
+    // One day of leeway so a school ahead of the server's time zone can still record today's payment.
+    const latestAllowed = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    if (input.paidAt > latestAllowed) throw new BadRequestException("Payment date cannot be in the future");
     if (!paymentMethods.includes(input.method)) throw new BadRequestException("Select a valid payment method");
     if (input.reference !== undefined && (typeof input.reference !== "string" || input.reference.trim().length > 80)) {
       throw new BadRequestException("Payment reference must be 80 characters or fewer");

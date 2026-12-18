@@ -1,5 +1,6 @@
 "use client";
 
+import { readJson } from "@/lib/api";
 import {
   Users,
   GraduationCap,
@@ -176,7 +177,7 @@ export default function Dashboard() {
           throw new Error("Your session expired. Please sign in again.");
         }
         if (!response.ok) throw new Error("Could not load dashboard records.");
-        const result: unknown = await response.json();
+        const result: unknown = await readJson<unknown>(response);
         if (!isDashboardOverview(result)) throw new Error("The dashboard data response was invalid.");
         if (active) {
           setOverview(result);

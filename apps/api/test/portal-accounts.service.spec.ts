@@ -142,6 +142,24 @@ describeWithDatabase("PortalAccountsService (PostgreSQL)", () => {
     expect(accounts.find((account) => account.role === "parent")?.linkedStudentIds).toEqual(["STU-9"]);
     expect(await service.listForSchool("SCH-OTHER")).toEqual([]);
   });
+
+  it("pages accounts, searches by name or linked student, and counts them", async () => {
+    await service.createForStudent(student("STU-10", "ADM-010"));
+    await service.createForStudent(student("STU-11", "ADM-011"));
+    const all = await service.findPage("SCH-1", { page: 1, pageSize: 2 });
+    expect(all).toMatchObject({ total: 3, page: 1, pageSize: 2 });
+    expect(all.items).toHaveLength(2);
+    expect((await service.findPage("SCH-1", { page: 2, pageSize: 2 })).items).toHaveLength(1);
+
+    // Linked to STU-11: its student account and the shared parent account.
+    const byStudent = await service.findPage("SCH-1", { page: 1, pageSize: 10, search: "zzz", matchingStudentIds: ["STU-11"] });
+    expect(byStudent.items.map((account) => account.role).sort()).toEqual(["parent", "student"]);
+    expect((await service.findPage("SCH-1", { page: 1, pageSize: 10, classStudentIds: [] })).total).toBe(0);
+    expect((await service.findPage("SCH-OTHER", { page: 1, pageSize: 10 })).total).toBe(0);
+
+    expect(await service.countSummary("SCH-1")).toEqual({ studentAccounts: 2, parentAccounts: 1, activeAccounts: 3 });
+    expect((await service.studentIdsWithAccounts("SCH-1")).sort()).toEqual(["STU-10", "STU-11"]);
+  });
 });
 
 function student(id: string, admissionNo: string) {
