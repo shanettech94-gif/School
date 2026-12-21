@@ -30,3 +30,9 @@
 :global(html[data-theme="dark"]) .tableWrap th { background:#202c3d;color:#b4bfd0 }
 :global(html[data-theme="dark"]) .tableWrap td,:global(html[data-theme="dark"]) .rosterHeading,:global(html[data-theme="dark"]) .rosterFooter { border-color:#2d394c }
 :global(html[data-theme="dark"]) .tableWrap td strong { color:#e7edf7 }
+.adminViewButton { width:100%;min-height:38px;margin-top:14px;border:1px dashed #b9c8e3;border-radius:8px;background:transparent;color:#2f5fb3;font-size:11px;font-weight:700;cursor:pointer }
+.adminViewButton:hover { background:#f3f7ff }
+.adminClassPicker select { margin-top:8px;min-width:240px;height:36px;padding:0 10px;border:1px solid #dce4f1;border-radius:8px;background:#fff;color:inherit;font-size:12px }
+:global(html[data-theme="dark"]) .adminViewButton { border-color:#3a4c68;color:#9cc0ff }
+:global(html[data-theme="dark"]) .adminClassPicker select { border-color:#34445c;background:#1b293c }
+a.adminViewButton,a.logoutButton { display:flex;align-items:center;justify-content:center;text-decoration:none }

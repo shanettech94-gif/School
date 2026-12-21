@@ -4,6 +4,8 @@ import { FormEvent, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { ArrowLeft, ArrowRight, CheckCircle2 } from "lucide-react";
+import { apiErrorMessage, readJson } from "@/lib/api";
+import { institutionTypes } from "@/lib/institution-types";
 import styles from "./register-school.module.css";
 import { ThemeToggle } from "../theme";
 
@@ -66,10 +68,9 @@ export default function RegisterSchoolPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(form),
       });
-      const result = await response.json() as { id?: string; institutionName?: string; adminEmail?: string; message?: string | string[] };
+      const result = await readJson<{ id?: string; institutionName?: string; adminEmail?: string }>(response);
       if (!response.ok || !result.id || !result.institutionName || !result.adminEmail) {
-        const message = Array.isArray(result.message) ? result.message.join(", ") : result.message;
-        throw new Error(message || "Could not register the institution");
+        throw new Error(apiErrorMessage(result, "Could not register the institution"));
       }
       setCreatedSchool({ id: result.id, institutionName: result.institutionName, adminEmail: result.adminEmail });
     } catch (registrationError) {
@@ -115,7 +116,7 @@ export default function RegisterSchoolPage() {
                 <h2>Institution information</h2>
                 <div className={styles.formGrid}>
                   <label className={styles.wide}>Institution name<input required maxLength={160} value={form.institutionName} onChange={(event) => updateField("institutionName", event.target.value)} placeholder="e.g. Greenfield International School" /></label>
-                  <label>Institution type<select required value={form.institutionType} onChange={(event) => updateField("institutionType", event.target.value)}>{["School", "College", "University", "Training institute", "Other"].map((type) => <option key={type}>{type}</option>)}</select></label>
+                  <label>Institution type<select required value={form.institutionType} onChange={(event) => updateField("institutionType", event.target.value)}>{institutionTypes.map((type) => <option key={type}>{type}</option>)}</select></label>
                   <label>Website <span className={styles.optional}>Optional</span><input type="url" value={form.website} onChange={(event) => updateField("website", event.target.value)} placeholder="https://example.edu" /></label>
                 </div>
               </section>

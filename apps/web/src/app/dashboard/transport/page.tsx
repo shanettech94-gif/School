@@ -1,5 +1,6 @@
 "use client";
 
+import { readJson } from "@/lib/api";
 import {
   ArrowLeft,
   ArrowRight,
@@ -340,7 +341,7 @@ export default function TransportPage() {
       router.replace("/signin");
       throw new Error("Session expired. Please sign in again.");
     }
-    const result: unknown = await response.json();
+    const result: unknown = await readJson<unknown>(response);
     if (!response.ok) throw new Error(responseMessage(result, "The request could not be completed."));
     return result as T;
   }, [router]);

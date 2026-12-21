@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Activity, BookOpen, CalendarDays, LogOut, WalletCards } from "lucide-react";
+import { Activity, BookOpen, CalendarDays, KeyRound, LogOut, WalletCards } from "lucide-react";
+import { apiErrorMessage, readJson } from "@/lib/api";
 import { ThemeToggle } from "../theme";
 import styles from "./portal.module.css";
 
@@ -98,7 +99,15 @@ const displayDate = (value: string) => {
 export default function PortalDashboard({ role }: { role: PortalRole }) {
   const router = useRouter();
   const [payload, setPayload] = useState<PortalPayload | null>(null);
-  const [selectedStudentId, setSelectedStudentId] = useState("");
+  const childrenLoaded = useRef<PortalChild[] | null>(null);
+  // A parent's chosen child survives a page reload for this browser tab.
+  const [selectedStudentId, setSelectedStudentIdState] = useState(() =>
+    typeof window === "undefined" || role !== "parent" ? "" : window.sessionStorage.getItem("educore-parent-selected-student") ?? "");
+  const setSelectedStudentId = (id: string) => {
+    if (id) window.sessionStorage.setItem("educore-parent-selected-student", id);
+    else window.sessionStorage.removeItem("educore-parent-selected-student");
+    setSelectedStudentIdState(id);
+  };
   const [tab, setTab] = useState<"overview" | "attendance" | "fees" | "exams">("overview");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -115,11 +124,15 @@ export default function PortalDashboard({ role }: { role: PortalRole }) {
     setAccountName(window.localStorage.getItem(`educore-${role}-name`) ?? "");
     setLoading(true);
     setError("");
-    const query = role === "parent" && selectedStudentId ? `?studentId=${encodeURIComponent(selectedStudentId)}` : "";
+    // After the first load the parent already has the children list, so only the chosen child is fetched.
+    const haveChildren = Boolean(childrenLoaded.current?.length);
+    const query = role === "parent" && selectedStudentId
+      ? `?studentId=${encodeURIComponent(selectedStudentId)}${haveChildren ? "&children=0" : ""}`
+      : "";
     void fetch(`http://localhost:3008/api/portal/dashboard${query}`, {
       headers: { Authorization: `Bearer ${token}` },
     }).then(async (response) => {
-      const result = await response.json() as PortalPayload & { message?: string | string[] };
+      const result = await readJson<PortalPayload>(response);
       if (response.status === 401) {
         window.localStorage.removeItem(tokenKey);
         window.localStorage.removeItem(`educore-${role}-name`);
@@ -127,18 +140,23 @@ export default function PortalDashboard({ role }: { role: PortalRole }) {
         router.replace(`/${role}-login`);
         throw new Error("Your session expired. Please sign in again.");
       }
-      if (response.status === 403 && !selectedStudentId) {
+      const message = apiErrorMessage(result, "");
+      // Only a temporary password sends the user to change it; any other 403 is shown as an error.
+      if (response.status === 403 && /temporary password/i.test(message)) {
         router.replace("/portal-change-password");
         return null;
       }
-      if (!response.ok) {
-        const message = Array.isArray(result.message) ? result.message.join(", ") : result.message;
-        throw new Error(message || "Could not load portal records.");
+      if (response.status === 403 && selectedStudentId) {
+        // The remembered child is no longer linked to this parent: fall back to the default child.
+        setSelectedStudentId("");
+        return null;
       }
-      return result;
+      if (!response.ok) throw new Error(message || "Could not load portal records.");
+      return result as PortalPayload;
     }).then((result) => {
       if (!active || !result) return;
-      setPayload(result);
+      if (result.children) childrenLoaded.current = result.children;
+      setPayload({ ...result, children: result.children ?? childrenLoaded.current ?? [] });
       if (role === "parent" && !selectedStudentId && result.selectedStudent?.profile.id) {
         setSelectedStudentId(result.selectedStudent.profile.id);
       }
@@ -163,6 +181,7 @@ export default function PortalDashboard({ role }: { role: PortalRole }) {
     window.localStorage.removeItem(`educore-${role}-token`);
     window.localStorage.removeItem(`educore-${role}-name`);
     window.localStorage.removeItem("educore-portal-role");
+    window.sessionStorage.removeItem("educore-parent-selected-student");
     router.replace(`/${role}-login`);
   }
 
@@ -174,7 +193,7 @@ export default function PortalDashboard({ role }: { role: PortalRole }) {
     <main className={styles.portalPage}>
       <header className={styles.portalHeader}>
         <div className={styles.portalBrand}><div className={styles.brandIcon}><BookOpen size={18} /></div><div><span>NEXALYS EDU CORE</span><strong>{role === "student" ? "Student Portal" : "Parent Portal"}</strong></div></div>
-        <div className={styles.portalHeaderActions}><ThemeToggle /><span className={styles.portalAccountName}>{accountName}</span><button className={styles.outlineButton} onClick={signOut}><LogOut size={15} /> Sign out</button></div>
+        <div className={styles.portalHeaderActions}><ThemeToggle /><span className={styles.portalAccountName}>{accountName}</span><button className={styles.outlineButton} onClick={() => router.push("/portal-change-password")}><KeyRound size={15} /> Change password</button><button className={styles.outlineButton} onClick={signOut}><LogOut size={15} /> Sign out</button></div>
       </header>
 
       <section className={styles.portalContent}>

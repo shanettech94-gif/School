@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { KeyRound } from "lucide-react";
 import { ThemeToggle } from "../theme";
+import { apiErrorMessage, readJson } from "@/lib/api";
 import styles from "./portal.module.css";
 
 export default function PortalPasswordChange() {
@@ -43,10 +44,9 @@ export default function PortalPasswordChange() {
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({ currentPassword, newPassword }),
       });
-      const result = await response.json() as { token?: string; message?: string | string[] };
+      const result = await readJson<{ token?: string }>(response);
       if (!response.ok || !result.token) {
-        const message = Array.isArray(result.message) ? result.message.join(", ") : result.message;
-        throw new Error(message || "Could not change your password.");
+        throw new Error(apiErrorMessage(result, "Could not change your password."));
       }
       window.localStorage.setItem(`educore-${role}-token`, result.token);
       router.replace(`/${role}-portal`);
@@ -66,9 +66,9 @@ export default function PortalPasswordChange() {
         <div className={styles.portalIcon}><KeyRound size={22} /></div>
         <span className={styles.eyebrow}>ACCOUNT SECURITY</span>
         <h1>Change your password</h1>
-        <p>Set a new password before viewing your portal. Use at least 12 characters.</p>
+        <p>Enter your current password (the temporary one from your school if this is your first sign-in) and choose a new one of at least 12 characters.</p>
         <form onSubmit={submit}>
-          <label htmlFor="current-password">Current temporary password</label>
+          <label htmlFor="current-password">Current password</label>
           <input id="current-password" type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} required />
           <label htmlFor="new-password">New password</label>
           <input id="new-password" type="password" autoComplete="new-password" minLength={12} maxLength={128} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} required />

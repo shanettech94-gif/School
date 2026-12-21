@@ -55,3 +55,6 @@
 :global(html[data-theme="dark"]) .closeButton { background:#29374b;color:#d6e0ef }
 :global(html[data-theme="dark"]) .paymentHistory { background:#141e2d }
 :global(html[data-theme="dark"]) .validityNote { border-color:#2d5b48;background:#173126;color:#9be0bc }
+.pager { display:inline-flex;align-items:center;gap:8px;margin-left:auto }
+.pager button:disabled { opacity:.45;cursor:default }
+.tableFooter { display:flex;align-items:center;gap:12px;flex-wrap:wrap }

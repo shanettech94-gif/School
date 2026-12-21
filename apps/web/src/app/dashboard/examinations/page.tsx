@@ -1,5 +1,6 @@
 "use client";
 
+import { clearAdminSession, readJson } from "@/lib/api";
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -168,15 +169,11 @@ export default function ExaminationsPage() {
       },
     });
     if (response.status === 401) {
-      window.localStorage.removeItem("educore-admin-token");
-      window.localStorage.removeItem("educore-admin-email");
-      window.localStorage.removeItem("educore-admin-name");
-      window.localStorage.removeItem("educore-school-id");
-      window.localStorage.removeItem("educore-school-name");
+      clearAdminSession();
       router.replace("/signin");
       throw new Error("Session expired. Please sign in again.");
     }
-    const result: unknown = await response.json();
+    const result: unknown = await readJson<unknown>(response);
     if (!response.ok) throw new Error(responseMessage(result, "The request could not be completed."));
     return result as T;
   }, [router]);
@@ -206,6 +203,21 @@ export default function ExaminationsPage() {
     setReady(true);
     void loadData();
   }, [loadData, router]);
+
+  // Links from other pages (Academics) open the add or edit form directly: ?new=1 or ?edit=<exam id>.
+  const [linkHandled, setLinkHandled] = useState(false);
+  useEffect(() => {
+    if (loading || linkHandled) return;
+    setLinkHandled(true);
+    const params = new URLSearchParams(window.location.search);
+    const editId = params.get("edit");
+    const target = editId ? data.exams.find((exam) => exam.id === editId) : undefined;
+    if (target) startEdit(target);
+    else if (params.get("new") === "1") startCreate();
+    if (editId || params.has("new")) router.replace("/dashboard/examinations");
+    // startCreate/startEdit only set form state; running once after the first load is intended.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, linkHandled, data.exams, router]);
 
   const today = localDateValue();
   const now = localTimeValue();

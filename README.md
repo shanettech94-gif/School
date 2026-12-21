@@ -50,7 +50,7 @@ After a schema change, create a new migration with `npm run db:migrate:dev -w ap
 
 ## Student records
 
-Student records live in the PostgreSQL `students` table and are scoped to the signed-in school. Admission numbers are unique per school (case-insensitive). Adding a student also creates their student and parent portal logins in `portal_accounts`; siblings with the same guardian mobile number share one parent account. Back up the database (e.g. `docker exec school-erp-postgres pg_dump -U school_erp school_erp > backup.sql`) rather than the old `students.json` / `portal-accounts.json`, which are no longer read or written after the import.
+Student records live in the PostgreSQL `students` table and are scoped to the signed-in school. Admission numbers are unique per school (case-insensitive). Adding a student also creates their student and parent portal logins in `portal_accounts`; siblings with the same guardian mobile number share one parent account. Back up the database (e.g. `docker exec school-erp-postgres pg_dump -U school_erp school_erp > backup.sql`) rather than the old `students.json` / `portal-accounts.json`, which are no longer read or written after the import. The old JSON files are kept in `apps/api/data/backups/legacy-json/`; pass a file path to the import scripts to re-import from there (e.g. `npm run db:import-students -w apps/api -- data/backups/legacy-json/students.json`).
 
 Student photos are resized in the browser before upload to passport size (fits within 360×450, JPEG, typically 20–60 KB) and stored with the student record. The API rejects new photos larger than 300 KB.
 

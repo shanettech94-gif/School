@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ArrowRight, Eye, EyeOff, GraduationCap, ShieldCheck } from "lucide-react";
 import { ThemeToggle } from "../theme";
+import { apiErrorMessage, readJson } from "@/lib/api";
 import styles from "./portal.module.css";
 
 type PortalRole = "student" | "parent";
@@ -28,17 +29,16 @@ export default function PortalSignIn({ role }: { role: PortalRole }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username, password, role }),
       });
-      const result = await response.json() as {
+      const result = await readJson<{
         token?: string;
         username?: string;
         accountName?: string;
         mustChangePassword?: boolean;
-        message?: string | string[];
-      };
+      }>(response);
       if (!response.ok || !result.token) {
-        const message = Array.isArray(result.message) ? result.message.join(", ") : result.message;
-        throw new Error(message || "Invalid username or password");
+        throw new Error(apiErrorMessage(result, "Invalid username or password"));
       }
+      window.sessionStorage.removeItem("educore-parent-selected-student");
       window.localStorage.setItem(`educore-${role}-token`, result.token);
       window.localStorage.setItem(`educore-${role}-name`, result.accountName ?? result.username ?? username);
       window.localStorage.setItem("educore-portal-role", role);

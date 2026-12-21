@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import { ArrowRight, Eye, EyeOff, ShieldCheck } from "lucide-react";
+import { apiErrorMessage, clearAdminSession, readJson } from "@/lib/api";
 import styles from "./signin.module.css";
 import { ThemeToggle } from "../theme";
 
@@ -26,15 +27,15 @@ export default function SignInPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, password }),
       });
-      const result = await response.json() as { token?: string; email?: string; adminName?: string; schoolId?: string; schoolName?: string; message?: string | string[] };
+      const result = await readJson<{ token?: string; email?: string; adminName?: string; schoolId?: string; schoolName?: string }>(response);
       if (!response.ok || !result.token) {
-        const message = Array.isArray(result.message) ? result.message.join(", ") : result.message;
-        throw new Error(message || "Invalid email or password");
+        throw new Error(apiErrorMessage(result, "Invalid email or password"));
       }
+      // Forget the previous account completely, so another school's ID or name is never reused.
+      clearAdminSession();
       window.localStorage.setItem("educore-admin-token", result.token);
       window.localStorage.setItem("educore-admin-email", result.email ?? email.trim().toLowerCase());
       if (result.adminName) window.localStorage.setItem("educore-admin-name", result.adminName);
-      else window.localStorage.removeItem("educore-admin-name");
       if (result.schoolId) window.localStorage.setItem("educore-school-id", result.schoolId);
       if (result.schoolName) window.localStorage.setItem("educore-school-name", result.schoolName);
       router.replace("/dashboard");
@@ -98,6 +99,7 @@ export default function SignInPage() {
               </button>
             </div>
 
+            <div className={styles.registerPrompt}><Link href="/forgot-password">Forgot password?</Link></div>
             {error && <p className={styles.errorMessage} role="alert">{error}</p>}
             <button type="submit" className={styles.submitButton} disabled={isSubmitting}>
               {isSubmitting ? "Signing in..." : "Sign in"} {!isSubmitting && <ArrowRight size={17} />}
@@ -105,7 +107,7 @@ export default function SignInPage() {
           </form>
 
           <p className={styles.demoNotice}>Sign in with your school administrator account or the Nexalys Edu Core system administrator account.</p>
-          <div className={styles.registerPrompt}><Link href="/student-login">Student Portal</Link><span> · </span><Link href="/parent-login">Parent Portal</Link></div>
+          <div className={styles.registerPrompt}><Link href="/student-login">Student Portal</Link><span> · </span><Link href="/parent-login">Parent Portal</Link><span> · </span><Link href="/teacher-attendance">Teacher attendance</Link></div>
           <div className={styles.registerPrompt}>New to Nexalys Edu Core? <Link href="/register-school">Create a school</Link></div>
         </div>
         <footer className={styles.copyright}>© 2026 Nexalys Edu Core</footer>
