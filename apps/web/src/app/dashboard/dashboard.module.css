@@ -29,7 +29,7 @@
 .profileText { text-align:left; }
 .profileText strong, .profileText span { display:block; }
 .profileText strong { font-size:12px; }.profileText span { color:var(--muted); font-size:10px; margin-top:3px; }
-.content { max-width:1500px; margin:auto; padding:26px 28px 40px; }
+.content { min-width:0; }
 .heading { display:flex; align-items:center; justify-content:space-between; margin-bottom:22px; }
 .heading p { margin:0 0 5px; color:var(--muted); font-size:12px; }
 .heading h1 { margin:0; font-size:clamp(20px,2vw,23px); letter-spacing:-.4px; }
@@ -105,8 +105,8 @@
 .sectionHeader { margin:0 0 16px; display:flex; align-items:center; gap:12px; }.sectionHeader > button:first-child { width:40px;height:40px;border:1px solid #dde5f2;border-radius:9px;background:#fff;display:grid;place-items:center;cursor:pointer }.sectionHeader div { flex:1 }.sectionHeader p { margin:0 0 4px;color:var(--muted);font-size:clamp(10px,0.8vw,11px) }.sectionHeader h1 { margin:0;font-size:clamp(20px,2vw,24px);text-transform:capitalize }.sectionHeader .primaryButton { display:flex;align-items:center;gap:7px }
 .sectionToolbar { margin:0 0 14px; display:flex;gap:8px }.sectionToolbar .search { width:min(420px,100%);margin-left:0;background:#fff }.sectionToolbar .secondaryButton { height:40px;flex:none;font-size:12px;font-weight:600 }
 .sectionTable { background:#fff;border:1px solid #e1e7f3;border-radius:12px;overflow-x:auto;box-shadow:0 6px 18px rgba(63,87,145,.05) }.tableHead,.tableRow { display:grid;grid-template-columns:minmax(220px,2fr) 1fr 1fr 90px;align-items:center }.tableHead { gap:12px;height:48px;padding:0 16px;background:#f8faff;color:#667085;font-size:11px }.tableRow { gap:12px;min-height:60px;padding:10px 16px;border-top:1px solid #edf1f7;font-size:12px }.tableRow button { width:58px;height:32px;border:1px solid #dde5f2;border-radius:7px;background:#fff;color:var(--blue);cursor:pointer }.statusActive,.statusPending { display:inline-block;border-radius:20px;padding:5px 8px;font-style:normal;font-size:10px }.statusActive{background:#dff4e9;color:#22835f}.statusPending{background:#fff0df;color:#c5762d}
-.studentTableHead,.studentTableRow { min-width:980px;grid-template-columns:minmax(200px,1.6fr) minmax(120px,1fr) minmax(110px,.9fr) 130px 80px 90px 190px; }.studentTableRow:hover { background:#fafbff }.studentTableRow > span { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
-.courseTableHead,.courseTableRow { grid-template-columns:minmax(180px,1.4fr) minmax(150px,1fr) minmax(150px,1fr) 90px 140px; }
+.studentTableHead,.studentTableRow { min-width:980px;grid-template-columns:minmax(200px,1.6fr) minmax(120px,1fr) minmax(110px,.9fr) 130px 80px 90px 190px; }.studentTableRow:hover,.teacherTableRow:hover,.courseTableRow:hover { background:#fafbff }.studentTableRow > span,.teacherTableRow > span,.courseTableRow > span,.courseTableRow > strong { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
+.courseTableHead,.courseTableRow { min-width:900px;grid-template-columns:minmax(160px,1.3fr) minmax(120px,1fr) minmax(100px,.8fr) minmax(120px,1fr) minmax(120px,1fr) 90px 140px; }
 .courseTableRow > div:first-child { display:flex;flex-direction:column;gap:3px }.courseId { color:var(--muted);font-size:9px }
 .divisionEditor { margin-top:12px;padding:12px;border:1px solid #e3e9f4;border-radius:9px;background:#fafbfe }
 .divisionEditorHeading { display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px }
@@ -115,7 +115,7 @@
 .divisionEditorRow { display:flex;align-items:flex-end;gap:8px;margin-top:8px }.divisionEditorRow label { flex:1;margin:0!important }.divisionEditorRow .deleteAction { height:40px;flex:none }
 .divisionEditorEmpty { margin:10px 0 0 }
 .courseModal { max-height:90vh;overflow-y:auto }
-.teacherTableHead,.teacherTableRow { grid-template-columns:minmax(180px,1.2fr) minmax(130px,.8fr) minmax(180px,1.2fr) 90px 140px; }
+.teacherTableHead,.teacherTableRow { min-width:1100px;grid-template-columns:minmax(190px,1.5fr) minmax(110px,.9fr) minmax(100px,.8fr) minmax(110px,.8fr) minmax(170px,1.3fr) 140px 80px 140px; }
 .teacherIdentity,.teacherContact { display:flex;flex-direction:column;gap:4px;min-width:0 }.teacherIdentity strong { font-size:12px }.teacherIdentity span,.teacherContact span { color:var(--muted);font-size:10px;overflow:hidden;text-overflow:ellipsis }
 .teacherForm { width:min(680px,calc(100vw - 32px)) }
 .teacherForm .teacherResponsibility { display:flex;flex-direction:row;align-items:center;gap:8px;margin:12px 0;font-weight:700;cursor:pointer }
@@ -172,7 +172,7 @@
   .idCard { width:5.3cm!important;height:9cm!important;margin:0!important;border-radius:0!important;box-shadow:none!important;print-color-adjust:exact;-webkit-print-color-adjust:exact; }
 }
 @media (max-width:1100px) { .shell { grid-template-columns:72px minmax(0,1fr); }.sidebar { width:72px; }.brand { padding:0 17px; }.brand>div:last-child,.navItem span,.navBottom .navItem span { display:none; }.navItem { justify-content:center; }.statsGrid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
-@media (max-width:760px) { .shell { display:block; }.sidebar { display:none; }.topbar { padding:0 16px; }.search { width:auto; flex:1; }.profileText,.profile>svg,.topActions>.iconButton { display:none; }.content { padding:20px 16px; }.statsGrid,.chartGrid,.bottomGrid { grid-template-columns:1fr; }.heading h1 { font-size:clamp(20px,5.5vw,23px); }.heading p,.statBody span,.cardHeader p,.activity span { font-size:clamp(11px,3vw,12px); }.statBody strong { font-size:clamp(19px,5vw,21px); }.cardHeader h2 { font-size:clamp(13px,3.5vw,14px); }.tableHead,.tableRow { font-size:clamp(11px,3vw,12px); }.chartGrid { display:block; }.chartGrid .card + .card,.bottomGrid .card + .card { margin-top:16px; } }
+@media (max-width:760px) { .shell { display:block; }.sidebar { display:none; }.topbar { padding:0 16px; }.search { width:auto; flex:1; }.profileText,.profile>svg,.topActions>.iconButton { display:none; }.statsGrid,.chartGrid,.bottomGrid { grid-template-columns:1fr; }.heading h1 { font-size:clamp(20px,5.5vw,23px); }.heading p,.statBody span,.cardHeader p,.activity span { font-size:clamp(11px,3vw,12px); }.statBody strong { font-size:clamp(19px,5vw,21px); }.cardHeader h2 { font-size:clamp(13px,3.5vw,14px); }.tableHead,.tableRow { font-size:clamp(11px,3vw,12px); }.chartGrid { display:block; }.chartGrid .card + .card,.bottomGrid .card + .card { margin-top:16px; } }
 @media (max-width:620px) { .formGrid { grid-template-columns:repeat(2,minmax(0,1fr)); }.formWide { grid-column:span 2; } }
 @media (max-width:420px) { .formGrid { grid-template-columns:1fr; }.formWide { grid-column:span 1; } }
 @media (max-width:600px) { .schoolLogoField { align-items:flex-start;flex-direction:column; }.schoolLogoPreview { width:100%;height:120px; }.schoolLogoControls > div { flex-wrap:wrap; } }
@@ -267,4 +267,4 @@
 :global(html[data-theme="dark"]) .pagination button:disabled { color:#5d6a7e; }
 :global(html[data-theme="dark"]) .pagination strong { color:#e7edf7; }
 .photoInitials { position:absolute;inset:0;display:flex!important;align-items:center;justify-content:center;color:#1d3155;font-size:22px;font-weight:700;letter-spacing:.5px }
-:global(html[data-theme="dark"]) .studentTableRow:hover { background:#1d2a3c }.modalActions .secondaryButton,.modalActions .primaryButton,.modalActions .dangerButton { font-size:12px;font-weight:600 }
+:global(html[data-theme="dark"]) .studentTableRow:hover,:global(html[data-theme="dark"]) .teacherTableRow:hover,:global(html[data-theme="dark"]) .courseTableRow:hover { background:#1d2a3c }.modalActions .secondaryButton,.modalActions .primaryButton,.modalActions .dangerButton { font-size:12px;font-weight:600 }

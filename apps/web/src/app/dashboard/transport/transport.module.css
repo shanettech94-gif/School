@@ -1,5 +1,5 @@
 .page { min-height:100vh;padding:28px clamp(16px,4vw,48px) 48px;background:linear-gradient(135deg,#f6f8ff 0%,#f9fbff 52%,#f4fbf8 100%);color:var(--ink) }
-.header,.stats,.workspace,.setupNotice,.errorBanner,.noticeBanner { width:min(1440px,100%);margin-left:auto;margin-right:auto }
+.header,.stats,.workspace,.setupNotice,.errorBanner,.noticeBanner { width:100% }
 .header { display:flex;align-items:center;gap:12px;margin-bottom:24px }
 .backButton { width:40px;height:40px;flex:none;display:grid;place-items:center;border:1px solid #dde5f2;border-radius:9px;background:#fff;color:#667085;cursor:pointer }
 .brandIcon { width:40px;height:40px;flex:none;display:grid;place-items:center;border-radius:11px;background:linear-gradient(135deg,#e8efff,#cfdcff);color:#4d68d4 }

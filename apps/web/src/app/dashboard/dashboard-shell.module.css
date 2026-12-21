@@ -37,6 +37,8 @@
 .profileMenu button { padding:9px 8px;border:0;border-radius:7px;background:transparent;color:#34415a;text-align:left;font:inherit;font-size:12px;cursor:pointer }
 .profileMenu button:hover { background:#f5f7fc }
 .content { min-width:0 }
+/* One frame for every dashboard page: same padding, the shell's background, no forced full-screen height. */
+.content > main,:global(html[data-theme="dark"]) .content > main { min-height:0;padding:24px clamp(16px,2.4vw,32px) 32px;background:transparent }
 :global(html[data-theme="dark"]) .shell { background:linear-gradient(135deg,#0f1724,#111c2c,#10221f) }
 :global(html[data-theme="dark"]) .sidebar { border-color:#2d394c;background:linear-gradient(180deg,#182334,#151f2f) }
 :global(html[data-theme="dark"]) .brand { border-color:#2d394c;color:#e7edf7 }
@@ -73,6 +75,9 @@
   .profile { gap:0 }
   .profileText,.profile > svg { display:none }
   .avatar { width:32px;height:32px }
+}
+@media (max-width:600px) {
+  .content > main,:global(html[data-theme="dark"]) .content > main { padding:16px 12px 28px }
 }
 @media (max-width:390px) {
   .topbar { gap:7px;padding:0 8px }

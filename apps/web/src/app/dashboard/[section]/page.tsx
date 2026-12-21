@@ -1221,18 +1221,23 @@ export default function DashboardSection() {
           </>
         ) : isTeachers ? (
           <>
-            <div className={`${styles.tableHead} ${styles.teacherTableHead}`}><strong>Teacher</strong><strong>Subject</strong><strong>Contact</strong><strong>Status</strong><strong>Actions</strong></div>
+            <div className={`${styles.tableHead} ${styles.teacherTableHead}`}><strong>Teacher</strong><strong>Subject</strong><strong>Qualification</strong><strong>Class teacher of</strong><strong>Email</strong><strong>Phone</strong><strong>Status</strong><strong>Actions</strong></div>
             {teachers
               .filter((teacher) => `${teacher.name} ${teacher.employeeId} ${teacher.subject} ${teacher.email} ${teacher.assignedClass} ${teacher.division}`.toLowerCase().includes(query.toLowerCase()))
               .map((teacher) => (
                 <div className={`${styles.tableRow} ${styles.teacherTableRow}`} key={teacher.id}>
-                  <div className={styles.teacherIdentity}>
-                    <strong>{teacher.name}</strong>
-                    <span>{teacher.employeeId} · {teacher.qualification}</span>
-                    {teacher.isClassTeacher && <span>Class teacher · {teacher.assignedClass} / Division {teacher.division}</span>}
+                  <div className={styles.studentIdentity}>
+                    <div className={styles.studentAvatar}>{nameInitials(teacher.name)}</div>
+                    <div>
+                      <strong>{teacher.name}</strong>
+                      <span>{teacher.employeeId}</span>
+                    </div>
                   </div>
-                  <span>{teacher.subject}</span>
-                  <div className={styles.teacherContact}><span>{teacher.email}</span><span>{teacher.phone}</span></div>
+                  <span title={teacher.subject}>{teacher.subject}</span>
+                  <span title={teacher.qualification}>{teacher.qualification || "—"}</span>
+                  <span>{teacher.isClassTeacher ? `${teacher.assignedClass}${teacher.division ? ` · ${teacher.division}` : ""}` : "—"}</span>
+                  <span title={teacher.email}>{teacher.email}</span>
+                  <span>{teacher.phone}</span>
                   <span><i className={teacher.status === "Active" ? styles.statusActive : styles.statusPending}>{teacher.status}</i></span>
                   <div className={styles.rowActions}>
                     <button className={styles.editAction} onClick={() => openEditTeacher(teacher)}>Edit</button>
@@ -1248,14 +1253,16 @@ export default function DashboardSection() {
           </>
         ) : isCourses ? (
           <>
-            <div className={`${styles.tableHead} ${styles.courseTableHead}`}><strong>Section / course / divisions</strong><strong>Duration / Hours</strong><strong>Specialisation</strong><strong>Updated</strong><strong>Actions</strong></div>
+            <div className={`${styles.tableHead} ${styles.courseTableHead}`}><strong>Class / course</strong><strong>Section</strong><strong>Divisions</strong><strong>Duration / Hours</strong><strong>Specialisation</strong><strong>Updated</strong><strong>Actions</strong></div>
             {courses
               .filter((course) => `${course.name} ${course.section} ${course.duration} ${course.specialisation}`.toLowerCase().includes(query.toLowerCase()))
               .map((course) => (
                 <div className={`${styles.tableRow} ${styles.courseTableRow}`} key={course.id}>
-                  <div><strong>{course.name}</strong><span className={styles.courseId}>{course.section} · {course.divisions?.length ? `Divisions: ${course.divisions.join(", ")}` : course.id}</span></div>
-                  <span>{course.duration}</span>
-                  <span>{course.specialisation}</span>
+                  <strong title={course.name}>{course.name}</strong>
+                  <span>{course.section || "—"}</span>
+                  <span title={course.divisions?.join(", ")}>{course.divisions?.length ? course.divisions.join(", ") : "—"}</span>
+                  <span title={course.duration}>{course.duration}</span>
+                  <span title={course.specialisation}>{course.specialisation}</span>
                   <span>{course.updated}</span>
                   <div className={styles.rowActions}>
                     <button className={styles.editAction} onClick={() => openEditCourse(course)}>Edit</button>
