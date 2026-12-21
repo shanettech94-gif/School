@@ -6,7 +6,12 @@ import { AppModule } from "./app.module";
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { bodyParser: false });
-  app.enableCors({ origin: ["http://localhost:5006"] });
+  // Web addresses allowed to call the API: WEB_ORIGINS (comma-separated), else WEB_URL, else the local dev server.
+  const origins = (process.env.WEB_ORIGINS || process.env.WEB_URL || "http://localhost:5006")
+    .split(",")
+    .map((origin) => origin.trim().replace(/\/+$/, ""))
+    .filter(Boolean);
+  app.enableCors({ origin: origins });
   app.useBodyParser("json", { limit: "5mb" });
   app.useBodyParser("urlencoded", { extended: true, limit: "100kb" });
   app.setGlobalPrefix("api");

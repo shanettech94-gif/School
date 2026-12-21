@@ -1,4 +1,4 @@
-import { Injectable, UnauthorizedException } from "@nestjs/common";
+import { ForbiddenException, Injectable, UnauthorizedException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { createHmac, scryptSync, timingSafeEqual } from "node:crypto";
 import { SchoolsService } from "../schools/schools.service";
@@ -16,6 +16,8 @@ export type AuthIdentity = {
   portalAccountId?: string;
   studentId?: string;
   authVersion?: number;
+  /** Teacher sessions: the start of the password hash they signed in with, so a new password ends them. */
+  authStamp?: string;
 };
 
 @Injectable()
@@ -53,11 +55,15 @@ export class AuthService {
       if (expectedPassword.length !== passwordCandidate.length || !timingSafeEqual(passwordCandidate, expectedPassword)) {
         throw new UnauthorizedException("Invalid email or password");
       }
+      if (!schoolAccount.emailVerified) {
+        throw new ForbiddenException("Confirm your email first: open the link we sent to your administrator email.");
+      }
       return this.createSession({
         email: schoolAccount.email,
         adminName: schoolAccount.adminName,
         schoolId: schoolAccount.schoolId,
         schoolName: schoolAccount.schoolName,
+        authVersion: schoolAccount.sessionVersion,
       });
     }
 
@@ -67,7 +73,28 @@ export class AuthService {
     if (normalizedEmail !== this.adminEmail || !validPassword) {
       throw new UnauthorizedException("Invalid email or password");
     }
-    return this.createSession({ email: this.adminEmail });
+    // The server's own administrator (from .env) belongs to no school, so it cannot open school records.
+    throw new ForbiddenException("This is the server administrator account. Sign in with a school administrator account.");
+  }
+
+  /** A new session for a school's administrator, after they changed their own password. */
+  sessionForSchoolAdmin(schoolId: string) {
+    const account = this.schoolsService.findAdminBySchoolId(schoolId);
+    if (!account) throw new UnauthorizedException("School administrator account not found");
+    return this.createSession({
+      email: account.email,
+      adminName: account.adminName,
+      schoolId: account.schoolId,
+      schoolName: account.schoolName,
+      authVersion: account.sessionVersion,
+    });
+  }
+
+  /** True while a school administrator's session is still valid: the school exists and its password has not changed since. */
+  isAdminSessionCurrent(identity: AuthIdentity) {
+    if (!identity.schoolId) return false;
+    const current = this.schoolsService.adminSessionVersion(identity.schoolId);
+    return current !== undefined && current === (identity.authVersion ?? 0);
   }
 
   verifyToken(token: string): AuthIdentity | null {
@@ -95,6 +122,7 @@ export class AuthService {
       if (record.portalAccountId !== undefined && typeof record.portalAccountId !== "string") return null;
       if (record.studentId !== undefined && typeof record.studentId !== "string") return null;
       if (record.authVersion !== undefined && (typeof record.authVersion !== "number" || !Number.isInteger(record.authVersion))) return null;
+      if (record.authStamp !== undefined && typeof record.authStamp !== "string") return null;
       if ((record.role === "student" || record.role === "parent")
         && (typeof record.portalAccountId !== "string" || typeof record.schoolId !== "string" || typeof record.authVersion !== "number")) return null;
       if (record.role === "student" && typeof record.studentId !== "string") return null;
@@ -111,6 +139,7 @@ export class AuthService {
         ...(typeof record.portalAccountId === "string" ? { portalAccountId: record.portalAccountId } : {}),
         ...(typeof record.studentId === "string" ? { studentId: record.studentId } : {}),
         ...(typeof record.authVersion === "number" ? { authVersion: record.authVersion } : {}),
+        ...(typeof record.authStamp === "string" ? { authStamp: record.authStamp } : {}),
       };
     } catch {
       return null;

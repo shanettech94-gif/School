@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException, OnModuleInit } from
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { plural } from "../common/record-links";
 import { FeesService, pickTransportFeeValidity } from "../fees/fees.service";
 import { StudentsService } from "../students/students.service";
 
@@ -148,6 +149,10 @@ export class TransportService implements OnModuleInit {
   ) {}
 
   async onModuleInit() {
+    this.studentsService.links.register({
+      describe: (count) => plural(count, "transport seat record"),
+      count: ({ schoolId, studentId }) => this.store.assignments.filter((assignment) => assignment.schoolId === schoolId && assignment.studentId === studentId).length,
+    });
     await mkdir(this.dataDirectory, { recursive: true });
     try {
       const contents = await readFile(this.dataFile, "utf8");

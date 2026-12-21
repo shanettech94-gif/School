@@ -1,13 +1,21 @@
 {
   "name": "school-erp",
   "private": true,
-  "workspaces": ["apps/*"],
+  "workspaces": [
+    "apps/*"
+  ],
   "scripts": {
     "dev": "concurrently -n web,api -c cyan,green \"npm run dev -w apps/web\" \"npm run start:dev -w apps/api\"",
     "build": "npm run build -w apps/web && npm run build -w apps/api",
-    "test": "npm run test -w apps/api"
+    "test": "npm run test -w apps/api",
+    "lint": "eslint apps"
   },
   "devDependencies": {
-    "concurrently": "^9.2.1"
+    "@next/eslint-plugin-next": "^16.5.3",
+    "concurrently": "^9.2.1",
+    "eslint": "^9.39.5",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.15.0",
+    "typescript-eslint": "^8.76.0"
   }
 }

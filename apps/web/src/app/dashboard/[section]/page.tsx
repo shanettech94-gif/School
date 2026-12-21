@@ -5,7 +5,7 @@ import { jsPDF } from "jspdf";
 import Image from "next/image";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { clearAdminSession as clearStoredAdminSession, readJson } from "@/lib/api";
+import { apiErrorMessage, clearAdminSession as clearStoredAdminSession, readJson, API_BASE } from "@/lib/api";
 import { downloadCsv, localToday } from "@/lib/csv";
 import { qrPath, studentQrText } from "@/lib/qr";
 import { getDocumentDesigns } from "../document-designs";
@@ -372,12 +372,30 @@ function isStudentPage(value: unknown): value is StudentPage {
   return Array.isArray(record.items) && typeof record.total === "number" && typeof record.page === "number";
 }
 
+/** The divisions of a class, in the order they were added under Courses. */
+function divisionsOf(courses: Course[], courseName: string) {
+  return courses.find((course) => course.name === courseName)?.divisions ?? [];
+}
+
+/** Keeps the chosen division when the new class has a division of the same name (ignoring case); otherwise clears it. */
+function matchDivision(courses: Course[], courseName: string, division: string) {
+  return divisionsOf(courses, courseName).find((item) => item.trim().toLowerCase() === division.trim().toLowerCase()) ?? "";
+}
+
+/** "2026-12-21" as "21 Dec 2026"; dates saved in older formats are shown as they are. */
+function formatUpdated(value: string) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return value;
+  return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+}
+
 export default function DashboardSection() {
   const params = useParams<{ section: string }>();
   const searchParams = useSearchParams();
   const router = useRouter();
   const [query, setQuery] = useState("");
   const [toast, setToast] = useState("");
+  const toastTimer = useRef<number | undefined>(undefined);
   const [studentLoadError, setStudentLoadError] = useState("");
   const [sessionReady, setSessionReady] = useState(false);
   const [students, setStudents] = useState<Student[]>([]);
@@ -442,7 +460,7 @@ export default function DashboardSection() {
     }
     setSessionReady(true);
     if (isCourses || isStudents || isTeachers) {
-      fetch("http://localhost:3008/api/courses", {
+      fetch(`${API_BASE}/api/courses`, {
         headers: { Authorization: `Bearer ${token}` },
       })
         .then((response) => response.ok ? response.json() : Promise.reject())
@@ -452,7 +470,7 @@ export default function DashboardSection() {
     if (isCourses) return;
     if (isTeachers) {
       setTeacherLoadError("");
-      fetch("http://localhost:3008/api/teachers", {
+      fetch(`${API_BASE}/api/teachers`, {
         headers: { Authorization: `Bearer ${token}` },
       })
         .then((response) => {
@@ -491,7 +509,7 @@ export default function DashboardSection() {
     if (studentSearch) params.set("search", studentSearch);
     setStudentLoadError("");
     setStudentsLoading(true);
-    fetch(`http://localhost:3008/api/students?${params}`, {
+    fetch(`${API_BASE}/api/students?${params}`, {
       headers: { Authorization: `Bearer ${token}` },
       signal: controller.signal,
     })
@@ -532,7 +550,7 @@ export default function DashboardSection() {
     try {
       const stamp = localToday();
       if (isStudents) {
-        const response = await fetch("http://localhost:3008/api/students", {
+        const response = await fetch(`${API_BASE}/api/students`, {
           headers: { Authorization: `Bearer ${window.localStorage.getItem("educore-admin-token") ?? ""}` },
         });
         if (response.status === 401) {
@@ -570,7 +588,7 @@ export default function DashboardSection() {
   async function withFullStudent(student: Student, open: (fullStudent: Student) => void | Promise<void>) {
     setOpeningStudentId(student.id);
     try {
-      const response = await fetch(`http://localhost:3008/api/students/${encodeURIComponent(student.id)}`, {
+      const response = await fetch(`${API_BASE}/api/students/${encodeURIComponent(student.id)}`, {
         headers: { Authorization: `Bearer ${window.localStorage.getItem("educore-admin-token") ?? ""}` },
       });
       if (response.status === 401) {
@@ -625,14 +643,6 @@ export default function DashboardSection() {
     });
   }
 
-  function getStudentAddress(student: Student) {
-    return [
-      student.addressLine1,
-      student.addressLine2,
-      [student.city, student.state, student.pinCode].filter(Boolean).join(", "),
-      student.country,
-    ].filter(Boolean).join(", ") || "Not provided";
-  }
 
   function getSchoolAddress(school: SchoolProfile) {
     return [
@@ -658,8 +668,8 @@ export default function DashboardSection() {
     try {
       const headers = { Authorization: `Bearer ${window.localStorage.getItem("educore-admin-token") ?? ""}` };
       const [response, academicsResponse] = await Promise.all([
-        fetch(`http://localhost:3008/api/schools/${encodeURIComponent(schoolId)}`, { headers }),
-        fetch("http://localhost:3008/api/academics", { headers }).catch(() => null),
+        fetch(`${API_BASE}/api/schools/${encodeURIComponent(schoolId)}`, { headers }),
+        fetch(`${API_BASE}/api/academics`, { headers }).catch(() => null),
       ]);
       if (response.status === 401) {
         clearAdminSession();
@@ -734,7 +744,7 @@ export default function DashboardSection() {
         ["Blood Group", viewStudent.bloodGroup || "Not provided"],
         ["Status", viewStudent.status],
       ];
-      let rowY = 602;
+      const rowY = 602;
       const detailsSvg = fields.map(([label, value], index) => {
         const column = index % 2;
         const row = Math.floor(index / 2);
@@ -815,7 +825,9 @@ export default function DashboardSection() {
 
   function notify(message: string) {
     setToast(message);
-    window.setTimeout(() => setToast(""), 2400);
+    // One timer at a time, so an older toast's timer cannot hide a newer one; long messages stay longer.
+    if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(""), Math.max(2400, message.length * 60));
   }
 
   function openAddStudent() {
@@ -861,8 +873,8 @@ export default function DashboardSection() {
   async function saveTeacher(event: React.FormEvent) {
     event.preventDefault();
     const endpoint = teacherModal === "edit"
-      ? `http://localhost:3008/api/teachers/${selectedTeacher?.id}`
-      : "http://localhost:3008/api/teachers";
+      ? `${API_BASE}/api/teachers/${selectedTeacher?.id}`
+      : `${API_BASE}/api/teachers`;
     try {
       const response = await fetch(endpoint, {
         method: teacherModal === "edit" ? "PATCH" : "POST",
@@ -891,11 +903,11 @@ export default function DashboardSection() {
   async function confirmDeleteTeacher() {
     if (!deleteTeacher) return;
     try {
-      const response = await fetch(`http://localhost:3008/api/teachers/${deleteTeacher.id}`, {
+      const response = await fetch(`${API_BASE}/api/teachers/${deleteTeacher.id}`, {
         method: "DELETE",
         headers: { Authorization: `Bearer ${window.localStorage.getItem("educore-admin-token") ?? ""}` },
       });
-      if (!response.ok) throw new Error("Could not delete teacher");
+      if (!response.ok) throw new Error(apiErrorMessage(await readJson(response), "Could not delete teacher"));
       setTeachers((current) => current.filter((teacher) => teacher.id !== deleteTeacher.id));
       notify("Teacher deleted successfully");
       setDeleteTeacher(null);
@@ -919,8 +931,8 @@ export default function DashboardSection() {
   async function saveCourse(event: React.FormEvent) {
     event.preventDefault();
     const endpoint = courseModal === "edit"
-      ? `http://localhost:3008/api/courses/${selectedCourse?.id}`
-      : "http://localhost:3008/api/courses";
+      ? `${API_BASE}/api/courses/${selectedCourse?.id}`
+      : `${API_BASE}/api/courses`;
     try {
       const response = await fetch(endpoint, {
         method: courseModal === "edit" ? "PATCH" : "POST",
@@ -952,11 +964,11 @@ export default function DashboardSection() {
   async function confirmDeleteCourse() {
     if (!deleteCourse) return;
     try {
-      const response = await fetch(`http://localhost:3008/api/courses/${deleteCourse.id}`, {
+      const response = await fetch(`${API_BASE}/api/courses/${deleteCourse.id}`, {
         method: "DELETE",
         headers: { Authorization: `Bearer ${window.localStorage.getItem("educore-admin-token") ?? ""}` },
       });
-      if (!response.ok) throw new Error("Could not delete course");
+      if (!response.ok) throw new Error(apiErrorMessage(await readJson(response), "Could not delete course"));
       setCourses((current) => current.filter((course) => course.id !== deleteCourse.id));
       notify("Course deleted successfully");
       setDeleteCourse(null);
@@ -1010,7 +1022,7 @@ export default function DashboardSection() {
       admissionNo,
       status: studentStatus,
     };
-    const endpoint = studentModal === "edit" ? `http://localhost:3008/api/students/${selectedStudent?.id}` : "http://localhost:3008/api/students";
+    const endpoint = studentModal === "edit" ? `${API_BASE}/api/students/${selectedStudent?.id}` : `${API_BASE}/api/students`;
     const method = studentModal === "edit" ? "PATCH" : "POST";
     try {
       const response = await fetch(endpoint, {
@@ -1022,14 +1034,11 @@ export default function DashboardSection() {
         body: JSON.stringify(payload),
       });
       if (response.status === 401) {
-        window.localStorage.removeItem("educore-admin-token");
-        window.localStorage.removeItem("educore-admin-email");
-        window.localStorage.removeItem("educore-school-id");
-        window.localStorage.removeItem("educore-school-name");
+        clearAdminSession();
         router.replace("/signin");
         throw new Error("Session expired. Please sign in again.");
       }
-      if (!response.ok) throw new Error("Save failed");
+      if (!response.ok) throw new Error(apiErrorMessage(await readJson(response), "Could not save the student"));
       const result = await readJson<{ id?: string; student?: Student; portalCredentials?: PortalCredentials }>(response);
       const saved = studentModal === "edit" ? result as Student : result.student;
       if (!saved) throw new Error("The server did not return the saved student record");
@@ -1097,19 +1106,16 @@ export default function DashboardSection() {
   async function confirmDelete() {
     if (!deleteStudent) return;
     try {
-      const response = await fetch(`http://localhost:3008/api/students/${deleteStudent.id}`, {
+      const response = await fetch(`${API_BASE}/api/students/${deleteStudent.id}`, {
         method: "DELETE",
         headers: { Authorization: `Bearer ${window.localStorage.getItem("educore-admin-token") ?? ""}` },
       });
       if (response.status === 401) {
-        window.localStorage.removeItem("educore-admin-token");
-        window.localStorage.removeItem("educore-admin-email");
-        window.localStorage.removeItem("educore-school-id");
-        window.localStorage.removeItem("educore-school-name");
+        clearAdminSession();
         router.replace("/signin");
         throw new Error("Session expired. Please sign in again.");
       }
-      if (!response.ok) throw new Error("Delete failed");
+      if (!response.ok) throw new Error(apiErrorMessage(await readJson(response), "Could not delete the student"));
     } catch (error) {
       notify(error instanceof Error ? error.message : "Could not delete student. Please try again.");
       return;
@@ -1189,7 +1195,7 @@ export default function DashboardSection() {
                   <span>{student.admissionNo}</span>
                   <span>{getAge(student.dateOfBirth) || "—"}</span>
                   <span><i className={student.status === "Active" ? styles.statusActive : styles.statusPending}>{student.status}</i></span>
-                  <span>{student.updated}</span>
+                  <span>{formatUpdated(student.updated)}</span>
                   <div className={styles.rowActions}>
                     <button className={styles.viewAction} disabled={openingStudentId === student.id} onClick={() => { void withFullStudent(student, openStudentCard); }}>View</button>
                     <button className={styles.editAction} disabled={openingStudentId === student.id} onClick={() => { void withFullStudent(student, openEditStudent); }}>Edit</button>
@@ -1263,7 +1269,7 @@ export default function DashboardSection() {
                   <span title={course.divisions?.join(", ")}>{course.divisions?.length ? course.divisions.join(", ") : "—"}</span>
                   <span title={course.duration}>{course.duration}</span>
                   <span title={course.specialisation}>{course.specialisation}</span>
-                  <span>{course.updated}</span>
+                  <span>{formatUpdated(course.updated)}</span>
                   <div className={styles.rowActions}>
                     <button className={styles.editAction} onClick={() => openEditCourse(course)}>Edit</button>
                     <button className={styles.deleteAction} onClick={() => setDeleteCourse({ id: course.id, name: course.name })}>Delete</button>
@@ -1306,11 +1312,14 @@ export default function DashboardSection() {
             </label>
             {teacherDetails.isClassTeacher && (
               <div className={styles.formGrid}>
-                <label>Class<select required value={teacherDetails.assignedClass} onChange={(event) => setTeacherDetails({ ...teacherDetails, assignedClass: event.target.value })}>
+                <label>Class<select required value={teacherDetails.assignedClass} onChange={(event) => setTeacherDetails({ ...teacherDetails, assignedClass: event.target.value, division: matchDivision(courses, event.target.value, teacherDetails.division) })}>
                   <option value="">Select a class</option>
                   {courses.map((course) => <option key={course.id} value={course.name}>{course.name}</option>)}
                 </select></label>
-                <label>Division<input required maxLength={120} value={teacherDetails.division} onChange={(event) => setTeacherDetails({ ...teacherDetails, division: event.target.value })} placeholder="e.g. A" /></label>
+                <label>Division<select required value={teacherDetails.division} disabled={!teacherDetails.assignedClass} onChange={(event) => setTeacherDetails({ ...teacherDetails, division: event.target.value })}>
+                  <option value="">{teacherDetails.assignedClass ? "Select a division" : "Select a class first"}</option>
+                  {divisionsOf(courses, teacherDetails.assignedClass).map((division) => <option key={division} value={division}>{division}</option>)}
+                </select></label>
                 <label className={styles.formWide}>Teacher login password<input
                   type="password"
                   autoComplete="new-password"
@@ -1498,8 +1507,11 @@ export default function DashboardSection() {
                 <label>Date of birth<input type="date" min="1900-01-01" max={todayISO} value={studentDetails.dateOfBirth} onChange={(event) => setStudentDetails({ ...studentDetails, dateOfBirth: event.target.value })} /></label>
                 <label>Age<input readOnly tabIndex={-1} value={getAge(studentDetails.dateOfBirth)} placeholder="Auto-filled from date of birth" /></label>
                 <label>Admission number<input required value={admissionNo} onChange={(event) => setAdmissionNo(event.target.value)} placeholder="ADM-2026-004" /></label>
-                <label>Class/Course<select required value={studentDetails.course} onChange={(event) => setStudentDetails({ ...studentDetails, course: event.target.value })}><option value="">Select a course</option>{courses.map((course) => <option key={course.id} value={course.name}>{course.name}</option>)}</select></label>
-                <label>Division (optional)<input maxLength={120} value={studentDetails.division} onChange={(event) => setStudentDetails({ ...studentDetails, division: event.target.value })} placeholder="e.g. A" /></label>
+                <label>Class/Course<select required value={studentDetails.course} onChange={(event) => setStudentDetails({ ...studentDetails, course: event.target.value, division: matchDivision(courses, event.target.value, studentDetails.division) })}><option value="">Select a course</option>{courses.map((course) => <option key={course.id} value={course.name}>{course.name}</option>)}</select></label>
+                <label>Division<select required={divisionsOf(courses, studentDetails.course).length > 0} disabled={!studentDetails.course || divisionsOf(courses, studentDetails.course).length === 0} value={studentDetails.division} onChange={(event) => setStudentDetails({ ...studentDetails, division: event.target.value })}>
+                  <option value="">{!studentDetails.course ? "Select a class first" : divisionsOf(courses, studentDetails.course).length ? "Select a division" : "No divisions"}</option>
+                  {divisionsOf(courses, studentDetails.course).map((division) => <option key={division} value={division}>{division}</option>)}
+                </select></label>
                 <label>Status<select value={studentStatus} onChange={(event) => setStudentStatus(event.target.value as "Active" | "Pending")}><option>Active</option><option>Pending</option></select></label>
               </div>
             </div>

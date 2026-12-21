@@ -4,7 +4,7 @@ import { FormEvent, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { ArrowLeft, ArrowRight, CheckCircle2 } from "lucide-react";
-import { apiErrorMessage, readJson } from "@/lib/api";
+import { apiErrorMessage, readJson, API_BASE } from "@/lib/api";
 import { institutionTypes } from "@/lib/institution-types";
 import PhoneInput from "@/components/phone-input";
 import styles from "./register-school.module.css";
@@ -64,7 +64,7 @@ export default function RegisterSchoolPage() {
     }
     setIsSubmitting(true);
     try {
-      const response = await fetch("http://localhost:3008/api/schools", {
+      const response = await fetch(`${API_BASE}/api/schools`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(form),
@@ -100,7 +100,7 @@ export default function RegisterSchoolPage() {
             <div className={styles.successIcon}><CheckCircle2 size={30} /></div>
             <span className={styles.eyebrow}>REGISTRATION RECEIVED</span>
             <h1>{createdSchool.institutionName}</h1>
-            <p>Your institution and administrator login have been saved. Sign in using the administrator email and password you created.</p>
+            <p>We have sent a confirmation link to the administrator email. Open it within 48 hours to activate the account, then sign in with the email and password you created.</p>
             <div className={styles.reference}><span>Administrator login email</span><strong>{createdSchool.adminEmail}</strong></div>
             <div className={styles.reference}><span>Registration reference</span><strong>{createdSchool.id}</strong></div>
             <Link href="/signin" className={styles.submitButton}>Return to sign in <ArrowRight size={17} /></Link>

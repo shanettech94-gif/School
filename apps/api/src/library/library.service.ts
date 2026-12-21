@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException, OnModuleInit } from
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { plural } from "../common/record-links";
 import { StudentsService } from "../students/students.service";
 
 export type LibraryBookInput = {
@@ -96,6 +97,10 @@ export class LibraryService implements OnModuleInit {
   constructor(private readonly studentsService: StudentsService) {}
 
   async onModuleInit() {
+    this.studentsService.links.register({
+      describe: (count) => plural(count, "library loan"),
+      count: ({ schoolId, studentId }) => this.store.loans.filter((loan) => loan.schoolId === schoolId && loan.studentId === studentId).length,
+    });
     await mkdir(this.dataDirectory, { recursive: true });
     try {
       const contents = await readFile(this.dataFile, "utf8");

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useState } from "react";
-import { apiErrorMessage, readJson } from "@/lib/api";
+import { apiErrorMessage, readJson, API_BASE } from "@/lib/api";
 import AuthFrame from "../signin/auth-frame";
 import styles from "../signin/signin.module.css";
 
@@ -32,7 +32,7 @@ export default function ResetPasswordPage() {
     }
     setSaving(true);
     try {
-      const response = await fetch("http://localhost:3008/api/auth/reset-password", {
+      const response = await fetch(`${API_BASE}/api/auth/reset-password`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ token, newPassword }),

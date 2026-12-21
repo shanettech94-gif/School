@@ -2,7 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable } from "@nestjs/com
 import { randomUUID } from "node:crypto";
 import { AuthIdentity } from "../auth/auth.service";
 import { PrismaService } from "../prisma/prisma.service";
-import { StudentsService } from "../students/students.service";
+import { StudentsService, todayIso } from "../students/students.service";
 
 export type AttendanceStatus = "Present" | "Absent" | "Sick Leave" | "Leave";
 
@@ -171,6 +171,7 @@ export class AttendanceService {
       throw new BadRequestException("Attendance details are required");
     }
     this.validateDate(input.date);
+    if (input.date > todayIso()) throw new BadRequestException("Attendance can't be marked for a future date");
     const roster = await this.studentsService.findClassRoster(schoolId, assignedClass, division);
     if (!Array.isArray(input.records)) throw new BadRequestException("Attendance records are required");
     if (input.records.length !== roster.length) {

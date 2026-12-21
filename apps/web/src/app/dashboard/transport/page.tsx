@@ -1,6 +1,6 @@
 "use client";
 
-import { readJson } from "@/lib/api";
+import { readJson, API_BASE, clearAdminSession } from "@/lib/api";
 import PhoneInput from "@/components/phone-input";
 import {
   ArrowLeft,
@@ -325,7 +325,7 @@ export default function TransportPage() {
 
   const request = useCallback(async <T,>(path: string, init?: RequestInit): Promise<T> => {
     const token = window.localStorage.getItem("educore-admin-token") ?? "";
-    const response = await fetch(`http://localhost:3008/api${path}`, {
+    const response = await fetch(`${API_BASE}/api${path}`, {
       ...init,
       headers: {
         ...(init?.body ? { "Content-Type": "application/json" } : {}),
@@ -334,11 +334,7 @@ export default function TransportPage() {
       },
     });
     if (response.status === 401) {
-      window.localStorage.removeItem("educore-admin-token");
-      window.localStorage.removeItem("educore-admin-email");
-      window.localStorage.removeItem("educore-admin-name");
-      window.localStorage.removeItem("educore-school-id");
-      window.localStorage.removeItem("educore-school-name");
+      clearAdminSession();
       router.replace("/signin");
       throw new Error("Session expired. Please sign in again.");
     }

@@ -8,5 +8,6 @@ import { CoursesService } from "./courses.service";
   imports: [AuthModule],
   controllers: [CoursesController],
   providers: [CoursesService, AuthGuard],
+  exports: [CoursesService],
 })
 export class CoursesModule {}

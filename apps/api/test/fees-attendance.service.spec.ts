@@ -45,7 +45,7 @@ const students = {
     .map((student) => ({ ...student, course: "Grade 8", division: "A", status: "Active" }))),
   findClassRoster: jest.fn(async () => roster),
   findIdsMatching: jest.fn(async (_schoolId: string, filter: { search?: string; course?: string; division?: string }) => roster
-    .filter((student) => (filter.course === undefined || filter.course === "Grade 8") && (filter.division === undefined || filter.division === "A"))
+    .filter((_student) => (filter.course === undefined || filter.course === "Grade 8") && (filter.division === undefined || filter.division === "A"))
     .filter((student) => !filter.search || `${student.name} ${student.admissionNo}`.toLowerCase().includes(filter.search.toLowerCase()))
     .map((student) => student.id)),
 } as unknown as StudentsService;

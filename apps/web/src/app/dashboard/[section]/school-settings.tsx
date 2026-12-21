@@ -14,7 +14,7 @@ import {
   type SchoolDocumentDesigns,
 } from "../document-designs";
 import styles from "../dashboard.module.css";
-import { clearAdminSession, readJson, apiErrorMessage } from "@/lib/api";
+import { clearAdminSession, readJson, apiErrorMessage, API_BASE } from "@/lib/api";
 import { institutionTypes } from "@/lib/institution-types";
 import PhoneInput from "@/components/phone-input";
 
@@ -117,7 +117,7 @@ function AdminPasswordCard() {
     }
     setSaving(true);
     try {
-      const response = await fetch("http://localhost:3008/api/auth/change-password", {
+      const response = await fetch(`${API_BASE}/api/auth/change-password`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: JSON.stringify({ currentPassword, newPassword }),
@@ -129,10 +129,14 @@ function AdminPasswordCard() {
       }
       const result = await readJson(response);
       if (!response.ok) throw new Error(apiErrorMessage(result, "Could not change the password."));
+      const session = (result as { session?: { token?: unknown } } | null)?.session;
+      if (session && typeof session.token === "string") {
+        window.localStorage.setItem("educore-admin-token", session.token);
+      }
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
-      setSuccess("Password changed. Use the new password the next time you sign in.");
+      setSuccess("Password changed. You have been signed out everywhere else; use the new password the next time you sign in.");
     } catch (changeError) {
       setError(changeError instanceof Error ? changeError.message : "Could not change the password.");
     } finally {
@@ -207,7 +211,7 @@ export default function SchoolSettings() {
       router.replace("/signin");
     };
 
-    fetch(`http://localhost:3008/api/schools/${encodeURIComponent(schoolId)}`, {
+    fetch(`${API_BASE}/api/schools/${encodeURIComponent(schoolId)}`, {
       headers: { Authorization: `Bearer ${token}` },
       signal: controller.signal,
     })
@@ -290,7 +294,7 @@ export default function SchoolSettings() {
     setError("");
     setSuccess("");
     try {
-      const response = await fetch(`http://localhost:3008/api/schools/${encodeURIComponent(profile.id)}`, {
+      const response = await fetch(`${API_BASE}/api/schools/${encodeURIComponent(profile.id)}`, {
         method: "PATCH",
         headers: {
           Authorization: `Bearer ${token}`,
@@ -332,7 +336,7 @@ export default function SchoolSettings() {
     setDesignError("");
     setDesignSuccess("");
     try {
-      const response = await fetch(`http://localhost:3008/api/schools/${encodeURIComponent(profile.id)}`, {
+      const response = await fetch(`${API_BASE}/api/schools/${encodeURIComponent(profile.id)}`, {
         method: "PATCH",
         headers: {
           Authorization: `Bearer ${token}`,

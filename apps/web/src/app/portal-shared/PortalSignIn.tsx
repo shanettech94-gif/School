@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ArrowRight, Eye, EyeOff, GraduationCap, ShieldCheck } from "lucide-react";
 import { ThemeToggle } from "../theme";
-import { apiErrorMessage, readJson } from "@/lib/api";
+import { apiErrorMessage, readJson, API_BASE } from "@/lib/api";
 import styles from "./portal.module.css";
 
 type PortalRole = "student" | "parent";
@@ -24,7 +24,7 @@ export default function PortalSignIn({ role }: { role: PortalRole }) {
     setError("");
     setIsSubmitting(true);
     try {
-      const response = await fetch("http://localhost:3008/api/portal-auth/login", {
+      const response = await fetch(`${API_BASE}/api/portal-auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username, password, role }),
