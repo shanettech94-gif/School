@@ -1,6 +1,7 @@
 "use client";
 
 import { readJson } from "@/lib/api";
+import PhoneInput from "@/components/phone-input";
 import {
   ArrowLeft,
   ArrowRight,
@@ -825,7 +826,7 @@ export default function TransportPage() {
               <label>Seating capacity<input type="number" min={1} max={1000} step={1} required value={vehicleForm.capacity} onChange={(event) => setVehicleForm({ ...vehicleForm, capacity: Number(event.target.value) })} /></label>
               <label>Vehicle status<select value={vehicleForm.status} onChange={(event) => setVehicleForm({ ...vehicleForm, status: event.target.value as VehicleForm["status"] })}><option>Active</option><option>Maintenance</option></select></label>
               <label>Driver name<input required maxLength={120} value={vehicleForm.driverName} onChange={(event) => setVehicleForm({ ...vehicleForm, driverName: event.target.value })} /></label>
-              <label>Driver phone<input type="tel" required maxLength={30} value={vehicleForm.driverPhone} onChange={(event) => setVehicleForm({ ...vehicleForm, driverPhone: event.target.value })} placeholder="+91 98765 43210" /></label>
+              <PhoneInput label="Driver phone" required value={vehicleForm.driverPhone} onChange={(driverPhone) => setVehicleForm((current) => ({ ...current, driverPhone }))} placeholder="98765 43210" />
               <label className={styles.fullWidth}>Attendant name <span className={styles.optional}>(optional)</span><input maxLength={120} value={vehicleForm.attendantName} onChange={(event) => setVehicleForm({ ...vehicleForm, attendantName: event.target.value })} /></label>
             </div>
             {modalError && <div className={styles.modalError} role="alert">{modalError}</div>}

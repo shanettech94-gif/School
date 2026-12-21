@@ -6,6 +6,7 @@ import Image from "next/image";
 import { ArrowLeft, ArrowRight, CheckCircle2 } from "lucide-react";
 import { apiErrorMessage, readJson } from "@/lib/api";
 import { institutionTypes } from "@/lib/institution-types";
+import PhoneInput from "@/components/phone-input";
 import styles from "./register-school.module.css";
 import { ThemeToggle } from "../theme";
 
@@ -136,7 +137,7 @@ export default function RegisterSchoolPage() {
                 <div className={styles.formGrid}>
                   <label>Contact person<input required maxLength={120} value={form.contactName} onChange={(event) => updateField("contactName", event.target.value)} placeholder="Full name" /></label>
                   <label>Official email<input type="email" required maxLength={254} value={form.email} onChange={(event) => updateField("email", event.target.value)} placeholder="office@school.edu" /></label>
-                  <label>Phone number<input type="tel" required maxLength={32} value={form.phone} onChange={(event) => updateField("phone", event.target.value)} placeholder="+1 555 0100" /></label>
+                  <PhoneInput label="Phone number" required value={form.phone} onChange={(phone) => updateField("phone", phone)} placeholder="Phone number" />
                 </div>
               </section>
 

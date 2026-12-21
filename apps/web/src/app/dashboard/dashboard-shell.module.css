@@ -9,13 +9,13 @@
 .brand small { margin-top:2px;color:#8a95a8;font-size:10px }
 .collapsed .brand { justify-content:center;padding:0 12px }
 .collapsed .brand img { width:42px;height:42px;object-fit:cover;object-position:left;border-radius:8px }
-.nav { min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:4px;padding:16px 12px }
-.navItem { height:44px;min-height:44px;width:100%;display:flex;align-items:center;gap:12px;padding:0 12px;border:0;border-radius:8px;background:transparent;color:#667085;text-align:left;font:inherit;font-size:13px;cursor:pointer;white-space:nowrap }
+.nav { flex:0 1 auto;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:2px;padding:14px 12px 8px }
+.navItem { height:40px;min-height:40px;width:100%;display:flex;align-items:center;gap:12px;padding:0 12px;border:0;border-radius:8px;background:transparent;color:#667085;text-align:left;font:inherit;font-size:13px;cursor:pointer;white-space:nowrap }
 .navItem:hover { background:#f2f5fb;color:#435778 }
 .navItem.active { background:linear-gradient(135deg,#5578ed 0%,#7459dc 100%);box-shadow:0 7px 16px rgba(85,120,237,.22);color:#fff;font-weight:700 }
 .navItem svg { flex:none }
 .collapsed .navItem { justify-content:center;padding:0 }
-.navBottom { flex:none;margin-top:auto;padding:8px 12px 16px;border-top:1px solid #e1e7f3 }
+.navBottom { flex:none;margin:4px 12px 0;padding:8px 0 16px;border-top:1px solid #e1e7f3;display:flex;flex-direction:column;gap:4px }
 .main { min-width:0 }
 .topbar { height:76px;position:sticky;top:0;z-index:15;display:flex;align-items:center;gap:16px;padding:0 clamp(16px,3vw,40px);background:rgba(255,255,255,.96);border-bottom:1px solid #dde7ff;box-shadow:0 4px 18px rgba(63,87,145,.05);backdrop-filter:blur(12px) }
 .iconButton { width:38px;height:38px;flex:none;display:grid;place-items:center;border:1px solid #e1e7f3;border-radius:9px;background:#fff;color:#667085;cursor:pointer }
@@ -62,7 +62,7 @@
   .sidebar .brand span,.sidebar .navItem span { display:block }
   .sidebar .nav,.collapsed .sidebar .nav { padding:16px 12px }
   .sidebar .navItem,.collapsed .sidebar .navItem { justify-content:flex-start;padding:0 12px }
-  .sidebar .navBottom,.collapsed .sidebar .navBottom { padding:8px 12px 16px }
+  .sidebar .navBottom,.collapsed .sidebar .navBottom { padding:8px 0 16px }
   .topbar { height:64px;gap:9px;padding:0 12px }
   .iconButton { width:36px;height:36px }
   .desktopSidebarIcon { display:none }

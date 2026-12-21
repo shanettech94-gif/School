@@ -421,7 +421,7 @@ export class TransportService implements OnModuleInit {
     this.requireText(input.driverName, "Driver name", 120);
     this.requireText(input.driverPhone, "Driver phone", 30);
     this.requireOptionalText(input.attendantName, "Attendant name", 120);
-    if (!/^[+()\d.\-\s]{7,30}$/.test(input.driverPhone.trim()) || !/\d{7,}/.test(input.driverPhone)) {
+    if (!/^[+()\d.\-\s]{7,30}$/.test(input.driverPhone.trim()) || input.driverPhone.replace(/\D/g, "").length < 7) {
       throw new BadRequestException("Enter a valid driver phone number");
     }
     if (!vehicleStatuses.includes(input.status)) throw new BadRequestException("Select a valid vehicle status");

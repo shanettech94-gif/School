@@ -16,6 +16,7 @@ import {
 import styles from "../dashboard.module.css";
 import { clearAdminSession, readJson, apiErrorMessage } from "@/lib/api";
 import { institutionTypes } from "@/lib/institution-types";
+import PhoneInput from "@/components/phone-input";
 
 type SchoolProfileForm = {
   institutionName: string;
@@ -410,10 +411,7 @@ export default function SchoolSettings() {
                 {institutionTypes.map((type) => <option key={type} value={type}>{type}</option>)}
               </select>
             </label>
-            <label>
-              Phone number
-              <input required maxLength={32} type="tel" disabled={!editing || saving} value={form.phone} onChange={(event) => updateField("phone", event.target.value)} />
-            </label>
+            <PhoneInput label="Phone number" required disabled={!editing || saving} value={form.phone} onChange={(phone) => updateField("phone", phone)} placeholder="Phone number" />
             <label>
               Email ID
               <input required maxLength={254} type="email" disabled={!editing || saving} value={form.email} onChange={(event) => updateField("email", event.target.value)} />
