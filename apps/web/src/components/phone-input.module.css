@@ -1,0 +1,6 @@
+/* The page's own input/select styles still apply; this only joins the two boxes into one field. */
+.phoneField { display:flex;min-width:0;width:100% }
+.phoneField select { width:118px!important;min-width:0;flex:none;margin:0;border-right:0!important;border-top-right-radius:0!important;border-bottom-right-radius:0!important;padding:0 6px 0 10px!important;background:#f8faff!important;font-size:12px;cursor:pointer }
+.phoneField input { width:auto!important;min-width:0;flex:1;margin:0;border-top-left-radius:0!important;border-bottom-left-radius:0!important }
+.phoneField select:disabled { cursor:default }
+:global(html[data-theme="dark"]) .phoneField select { background:#29374b!important }

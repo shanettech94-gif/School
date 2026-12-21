@@ -10,6 +10,7 @@ import { downloadCsv, localToday } from "@/lib/csv";
 import { qrPath, studentQrText } from "@/lib/qr";
 import { getDocumentDesigns } from "../document-designs";
 import styles from "../dashboard.module.css";
+import PhoneInput from "@/components/phone-input";
 import SchoolSettings from "./school-settings";
 
 type StudentDetails = {
@@ -596,15 +597,21 @@ export default function DashboardSection() {
     if (isStudents) setQuery(searchParam);
   }, [isStudents, searchParam]);
 
+  /** Age from a YYYY-MM-DD birth date, e.g. "10 years 6 months" (or "5 months" for under one). */
   function getAge(dateOfBirth: string) {
-    if (!dateOfBirth) return "";
-    const [year, month, day] = dateOfBirth.split("-").map(Number);
-    const birthDate = new Date(year, month - 1, day);
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateOfBirth ?? "");
+    if (!match) return "";
+    const [year, month, day] = match.slice(1).map(Number);
     const today = new Date();
-    if (Number.isNaN(birthDate.getTime()) || birthDate > today) return "";
-    let age = today.getFullYear() - birthDate.getFullYear();
-    if (today.getMonth() < birthDate.getMonth() || (today.getMonth() === birthDate.getMonth() && today.getDate() < birthDate.getDate())) age--;
-    return String(age);
+    if (year < 1900 || new Date(year, month - 1, day) > today) return "";
+    let months = (today.getFullYear() - year) * 12 + (today.getMonth() - (month - 1));
+    if (today.getDate() < day) months -= 1;
+    const years = Math.floor(months / 12);
+    const rest = months % 12;
+    const parts = [];
+    if (years) parts.push(`${years} year${years === 1 ? "" : "s"}`);
+    if (rest || !years) parts.push(`${rest} month${rest === 1 ? "" : "s"}`);
+    return parts.join(" ");
   }
 
   function formatDate(date: string) {
@@ -1167,20 +1174,20 @@ export default function DashboardSection() {
       <section className={styles.sectionTable}>
         {isStudents ? (
           <>
-            <div className={`${styles.tableHead} ${styles.studentTableHead}`}><strong>Student</strong><strong>Admission No.</strong><strong>Status</strong><strong>Updated</strong><strong>Actions</strong></div>
+            <div className={`${styles.tableHead} ${styles.studentTableHead}`}><strong>Student</strong><strong>Class / Division</strong><strong>Admission No.</strong><strong>Age</strong><strong>Status</strong><strong>Updated</strong><strong>Actions</strong></div>
             {students
               .map((student) => (
                 <div className={`${styles.tableRow} ${styles.studentTableRow}`} key={student.id}>
                   <div className={styles.studentIdentity}>
-                    <div className={styles.studentAvatar}>{student.name.split(" ").map((part) => part[0]).join("").slice(0, 2)}</div>
+                    <div className={styles.studentAvatar}>{nameInitials(student.name)}</div>
                     <div>
                       <strong>{student.name}</strong>
                       <span>{student.id}</span>
-                      {student.course && <span>Class/Course: {student.course}</span>}
-                      {student.division && <span>Division: {student.division}</span>}
                     </div>
                   </div>
+                  <span>{student.course ? `${student.course}${student.division ? ` · ${student.division}` : ""}` : "—"}</span>
                   <span>{student.admissionNo}</span>
+                  <span>{getAge(student.dateOfBirth) || "—"}</span>
                   <span><i className={student.status === "Active" ? styles.statusActive : styles.statusPending}>{student.status}</i></span>
                   <span>{student.updated}</span>
                   <div className={styles.rowActions}>
@@ -1214,18 +1221,23 @@ export default function DashboardSection() {
           </>
         ) : isTeachers ? (
           <>
-            <div className={`${styles.tableHead} ${styles.teacherTableHead}`}><strong>Teacher</strong><strong>Subject</strong><strong>Contact</strong><strong>Status</strong><strong>Actions</strong></div>
+            <div className={`${styles.tableHead} ${styles.teacherTableHead}`}><strong>Teacher</strong><strong>Subject</strong><strong>Qualification</strong><strong>Class teacher of</strong><strong>Email</strong><strong>Phone</strong><strong>Status</strong><strong>Actions</strong></div>
             {teachers
               .filter((teacher) => `${teacher.name} ${teacher.employeeId} ${teacher.subject} ${teacher.email} ${teacher.assignedClass} ${teacher.division}`.toLowerCase().includes(query.toLowerCase()))
               .map((teacher) => (
                 <div className={`${styles.tableRow} ${styles.teacherTableRow}`} key={teacher.id}>
-                  <div className={styles.teacherIdentity}>
-                    <strong>{teacher.name}</strong>
-                    <span>{teacher.employeeId} · {teacher.qualification}</span>
-                    {teacher.isClassTeacher && <span>Class teacher · {teacher.assignedClass} / Division {teacher.division}</span>}
+                  <div className={styles.studentIdentity}>
+                    <div className={styles.studentAvatar}>{nameInitials(teacher.name)}</div>
+                    <div>
+                      <strong>{teacher.name}</strong>
+                      <span>{teacher.employeeId}</span>
+                    </div>
                   </div>
-                  <span>{teacher.subject}</span>
-                  <div className={styles.teacherContact}><span>{teacher.email}</span><span>{teacher.phone}</span></div>
+                  <span title={teacher.subject}>{teacher.subject}</span>
+                  <span title={teacher.qualification}>{teacher.qualification || "—"}</span>
+                  <span>{teacher.isClassTeacher ? `${teacher.assignedClass}${teacher.division ? ` · ${teacher.division}` : ""}` : "—"}</span>
+                  <span title={teacher.email}>{teacher.email}</span>
+                  <span>{teacher.phone}</span>
                   <span><i className={teacher.status === "Active" ? styles.statusActive : styles.statusPending}>{teacher.status}</i></span>
                   <div className={styles.rowActions}>
                     <button className={styles.editAction} onClick={() => openEditTeacher(teacher)}>Edit</button>
@@ -1241,14 +1253,16 @@ export default function DashboardSection() {
           </>
         ) : isCourses ? (
           <>
-            <div className={`${styles.tableHead} ${styles.courseTableHead}`}><strong>Section / course / divisions</strong><strong>Duration / Hours</strong><strong>Specialisation</strong><strong>Updated</strong><strong>Actions</strong></div>
+            <div className={`${styles.tableHead} ${styles.courseTableHead}`}><strong>Class / course</strong><strong>Section</strong><strong>Divisions</strong><strong>Duration / Hours</strong><strong>Specialisation</strong><strong>Updated</strong><strong>Actions</strong></div>
             {courses
               .filter((course) => `${course.name} ${course.section} ${course.duration} ${course.specialisation}`.toLowerCase().includes(query.toLowerCase()))
               .map((course) => (
                 <div className={`${styles.tableRow} ${styles.courseTableRow}`} key={course.id}>
-                  <div><strong>{course.name}</strong><span className={styles.courseId}>{course.section} · {course.divisions?.length ? `Divisions: ${course.divisions.join(", ")}` : course.id}</span></div>
-                  <span>{course.duration}</span>
-                  <span>{course.specialisation}</span>
+                  <strong title={course.name}>{course.name}</strong>
+                  <span>{course.section || "—"}</span>
+                  <span title={course.divisions?.join(", ")}>{course.divisions?.length ? course.divisions.join(", ") : "—"}</span>
+                  <span title={course.duration}>{course.duration}</span>
+                  <span title={course.specialisation}>{course.specialisation}</span>
                   <span>{course.updated}</span>
                   <div className={styles.rowActions}>
                     <button className={styles.editAction} onClick={() => openEditCourse(course)}>Edit</button>
@@ -1275,7 +1289,7 @@ export default function DashboardSection() {
               <label>Employee ID<input required maxLength={120} value={teacherDetails.employeeId} onChange={(event) => setTeacherDetails({ ...teacherDetails, employeeId: event.target.value })} placeholder="e.g. TCH-2026-001" /></label>
               <label>Subject / Department<input required maxLength={120} value={teacherDetails.subject} onChange={(event) => setTeacherDetails({ ...teacherDetails, subject: event.target.value })} placeholder="e.g. Mathematics" /></label>
               <label>Email<input required type="email" maxLength={120} value={teacherDetails.email} onChange={(event) => setTeacherDetails({ ...teacherDetails, email: event.target.value })} /></label>
-              <label>Phone<input required type="tel" maxLength={120} value={teacherDetails.phone} onChange={(event) => setTeacherDetails({ ...teacherDetails, phone: event.target.value })} /></label>
+              <PhoneInput className={styles.formWide} label="Phone" required value={teacherDetails.phone} onChange={(phone) => setTeacherDetails((current) => ({ ...current, phone }))} placeholder="Phone number" />
               <label>Qualification<input required maxLength={120} value={teacherDetails.qualification} onChange={(event) => setTeacherDetails({ ...teacherDetails, qualification: event.target.value })} placeholder="e.g. M.Sc., B.Ed." /></label>
               <label>Joining date<input type="date" value={teacherDetails.joiningDate} onChange={(event) => setTeacherDetails({ ...teacherDetails, joiningDate: event.target.value })} /></label>
               <label>Status<select value={teacherDetails.status} onChange={(event) => setTeacherDetails({ ...teacherDetails, status: event.target.value as "Active" | "Pending" })}><option>Active</option><option>Pending</option></select></label>
@@ -1481,8 +1495,8 @@ export default function DashboardSection() {
                 <label>First name<input required value={studentDetails.firstName} onChange={(event) => setStudentDetails({ ...studentDetails, firstName: event.target.value })} /></label>
                 <label>Middle name<input value={studentDetails.middleName} onChange={(event) => setStudentDetails({ ...studentDetails, middleName: event.target.value })} /></label>
                 <label>Last name<input required value={studentDetails.lastName} onChange={(event) => setStudentDetails({ ...studentDetails, lastName: event.target.value })} /></label>
-                <label>Date of birth<input type="date" max={todayISO} value={studentDetails.dateOfBirth} onChange={(event) => setStudentDetails({ ...studentDetails, dateOfBirth: event.target.value })} /></label>
-                <label>Age<input readOnly value={getAge(studentDetails.dateOfBirth)} placeholder="Calculated from date of birth" /></label>
+                <label>Date of birth<input type="date" min="1900-01-01" max={todayISO} value={studentDetails.dateOfBirth} onChange={(event) => setStudentDetails({ ...studentDetails, dateOfBirth: event.target.value })} /></label>
+                <label>Age<input readOnly tabIndex={-1} value={getAge(studentDetails.dateOfBirth)} placeholder="Auto-filled from date of birth" /></label>
                 <label>Admission number<input required value={admissionNo} onChange={(event) => setAdmissionNo(event.target.value)} placeholder="ADM-2026-004" /></label>
                 <label>Class/Course<select required value={studentDetails.course} onChange={(event) => setStudentDetails({ ...studentDetails, course: event.target.value })}><option value="">Select a course</option>{courses.map((course) => <option key={course.id} value={course.name}>{course.name}</option>)}</select></label>
                 <label>Division (optional)<input maxLength={120} value={studentDetails.division} onChange={(event) => setStudentDetails({ ...studentDetails, division: event.target.value })} placeholder="e.g. A" /></label>
@@ -1495,7 +1509,7 @@ export default function DashboardSection() {
                 <label>Mother&apos;s name<input value={studentDetails.motherName} onChange={(event) => setStudentDetails({ ...studentDetails, motherName: event.target.value })} /></label>
                 <label>Father&apos;s name<input value={studentDetails.fatherName} onChange={(event) => setStudentDetails({ ...studentDetails, fatherName: event.target.value })} /></label>
                 <label>Primary portal parent / guardian<input required={studentModal === "add"} maxLength={120} value={studentDetails.portalGuardianName} onChange={(event) => setStudentDetails({ ...studentDetails, portalGuardianName: event.target.value })} placeholder="Name shown in the parent portal" /></label>
-                <label>Primary guardian mobile<input required={studentModal === "add"} type="tel" maxLength={30} value={studentDetails.guardianPhone} onChange={(event) => setStudentDetails({ ...studentDetails, guardianPhone: event.target.value })} placeholder="Used to link siblings to one parent account" /></label>
+                <PhoneInput label="Primary guardian mobile" required={studentModal === "add"} value={studentDetails.guardianPhone} onChange={(guardianPhone) => setStudentDetails((current) => ({ ...current, guardianPhone }))} />
               </div>
               <p className={styles.formHint}>Students with the same guardian mobile number in this school will share one parent login. Changes made while editing will not move an existing account automatically.</p>
               <label className={styles.checkboxLabel}><input type="checkbox" checked={studentDetails.guardianIsOther} onChange={(event) => setStudentDetails({ ...studentDetails, guardianIsOther: event.target.checked, guardianName: event.target.checked ? studentDetails.guardianName : "" })} /> Guardian is someone other than mother or father</label>
@@ -1526,8 +1540,8 @@ export default function DashboardSection() {
             <div className={styles.formSection}>
               <h3>Contact and health</h3>
               <div className={styles.formGrid}>
-                <label>Phone<input type="tel" value={studentDetails.phone} onChange={(event) => setStudentDetails({ ...studentDetails, phone: event.target.value })} /></label>
-                <label>Emergency alternative phone<input type="tel" value={studentDetails.emergencyPhone} onChange={(event) => setStudentDetails({ ...studentDetails, emergencyPhone: event.target.value })} /></label>
+                <PhoneInput label="Phone" value={studentDetails.phone} onChange={(phone) => setStudentDetails((current) => ({ ...current, phone }))} placeholder="Phone number" />
+                <PhoneInput label="Emergency alternative phone" value={studentDetails.emergencyPhone} onChange={(emergencyPhone) => setStudentDetails((current) => ({ ...current, emergencyPhone }))} placeholder="Phone number" />
                 <label>Blood group<select value={studentDetails.bloodGroup} onChange={(event) => setStudentDetails({ ...studentDetails, bloodGroup: event.target.value })}><option value="">Not provided</option>{["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"].map((group) => <option key={group}>{group}</option>)}</select></label>
               </div>
               <label className={styles.checkboxLabel}><input type="checkbox" checked={studentDetails.hasDisability} onChange={(event) => setStudentDetails({ ...studentDetails, hasDisability: event.target.checked, disabilityDetails: event.target.checked ? studentDetails.disabilityDetails : "" })} /> Disability / additional support needs</label>
