@@ -3,6 +3,7 @@ import { ConfigService } from "@nestjs/config";
 import { SchoolsService } from "../schools/schools.service";
 import { AuthGuard, AuthenticatedRequest } from "./auth.guard";
 import { AuthService } from "./auth.service";
+import { LoginThrottleService } from "./login-throttle.service";
 import { MailService } from "./mail.service";
 
 @Controller("auth")
@@ -14,19 +15,33 @@ export class AuthController {
     private readonly schoolsService: SchoolsService,
     private readonly mailService: MailService,
     private readonly config: ConfigService,
+    private readonly loginThrottle: LoginThrottleService,
   ) {}
 
   /** A signed-in school administrator changes their own password. */
   @Post("change-password")
   @UseGuards(AuthGuard)
-  changePassword(@Req() request: AuthenticatedRequest, @Body() body: { currentPassword?: unknown; newPassword?: unknown }) {
+  async changePassword(@Req() request: AuthenticatedRequest, @Body() body: { currentPassword?: unknown; newPassword?: unknown }) {
     if (!request.user.schoolId) {
       throw new BadRequestException("The system administrator password is set in the server configuration");
     }
     if (typeof body.currentPassword !== "string" || typeof body.newPassword !== "string") {
       throw new BadRequestException("Enter your current and new passwords");
     }
-    return this.schoolsService.changeAdminPassword(request.user.schoolId, body.currentPassword, body.newPassword);
+    const schoolId = request.user.schoolId;
+    const { currentPassword, newPassword } = body;
+    // A wrong current password counts towards the sign-in limit, so a stolen session cannot be used to guess it.
+    this.loginThrottle.assertAllowed("admin", request.user.email, undefined);
+    try {
+      await this.schoolsService.changeAdminPassword(schoolId, currentPassword, newPassword);
+    } catch (error) {
+      if (error instanceof BadRequestException && error.message === "Your current password is incorrect") {
+        this.loginThrottle.recordFailure("admin", request.user.email, undefined);
+      }
+      throw error;
+    }
+    // Every other session of this administrator now stops working; this browser gets a fresh one.
+    return { changed: true, session: this.authService.sessionForSchoolAdmin(schoolId) };
   }
 
   /**
@@ -65,10 +80,11 @@ export class AuthController {
   }
 
   @Post("login")
-  login(@Body() body: { email?: unknown; password?: unknown }) {
+  login(@Body() body: { email?: unknown; password?: unknown }, @Req() request: { ip?: string }) {
     if (typeof body.email !== "string" || typeof body.password !== "string") {
       throw new UnauthorizedException("Enter your administrator email and password");
     }
-    return this.authService.login(body.email, body.password);
+    const { email, password } = body;
+    return this.loginThrottle.guard("admin", email, request.ip, () => this.authService.login(email, password));
   }
 }

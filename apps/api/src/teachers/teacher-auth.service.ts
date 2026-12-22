@@ -21,6 +21,7 @@ export class TeacherAuthService {
 
     const identity = {
       email: teacher.email,
+      authStamp: this.teachersService.findSignInRecord(teacher.id)?.passwordHash,
       role: "teacher" as const,
       schoolId: teacher.schoolId,
       teacherId: teacher.id,
@@ -32,9 +33,10 @@ export class TeacherAuthService {
     const payload = Buffer.from(JSON.stringify({ ...identity, expiresAt })).toString("base64url");
     const signature = createHmac("sha256", this.tokenSecret).update(payload).digest("base64url");
 
+    const { authStamp: _stamp, ...publicIdentity } = identity;
     return {
       token: `${payload}.${signature}`,
-      ...identity,
+      ...publicIdentity,
       expiresAt,
       teacher: {
         id: teacher.id,

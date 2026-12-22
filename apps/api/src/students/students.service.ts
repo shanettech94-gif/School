@@ -1,7 +1,22 @@
-import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, Injectable, NotFoundException, OnModuleInit } from "@nestjs/common";
 import { Prisma, Student as StudentRow } from "@prisma/client";
 import { randomUUID } from "node:crypto";
+import { listUsages, plural, RecordLinks } from "../common/record-links";
+import { CoursesService } from "../courses/courses.service";
 import { PrismaService } from "../prisma/prisma.service";
+
+/** Today's date (YYYY-MM-DD) on the server's clock. */
+export function todayIso() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
+/** True for a real calendar date written YYYY-MM-DD. */
+export function isIsoDate(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
 
 export type StudentDetails = {
   firstName: string;
@@ -107,7 +122,7 @@ function toStudent(row: StudentRow | Omit<StudentRow, "photoDataUrl">): Student 
     ...rest,
     ...(schoolId === null ? {} : { schoolId }),
     status: status === "Pending" ? "Pending" : "Active",
-    updated: updatedAt.toLocaleDateString(),
+    updated: updatedAt.toISOString().slice(0, 10),
   };
 }
 
@@ -116,8 +131,26 @@ function isUniqueViolation(error: unknown) {
 }
 
 @Injectable()
-export class StudentsService {
-  constructor(private readonly prisma: PrismaService) {}
+export class StudentsService implements OnModuleInit {
+  /** Library loans, bus seats and other records kept outside the database, registered by their modules. */
+  readonly links = new RecordLinks<{ schoolId: string; studentId: string }>();
+
+  constructor(private readonly prisma: PrismaService, private readonly coursesService: CoursesService) {}
+
+  onModuleInit() {
+    this.coursesService.links.register({
+      describe: (count) => plural(count, "student"),
+      count: ({ schoolId, courseName, division }) => this.prisma.student.count({
+        where: { schoolId, course: courseName, ...(division !== undefined ? { division } : {}) },
+      }),
+    });
+    this.coursesService.registerRenamer("students", async (schoolId, from, to) => {
+      await this.prisma.$transaction([
+        this.prisma.student.updateMany({ where: { schoolId, course: from }, data: { course: to } }),
+        this.prisma.attendanceRecord.updateMany({ where: { schoolId, courseName: from }, data: { courseName: to } }),
+      ]);
+    });
+  }
 
   /** Every student of a school without photos (used by student pickers on other pages). Prefer findPage for lists. */
   async findAll(schoolId?: string): Promise<StudentWithoutPhoto[]> {
@@ -264,6 +297,7 @@ export class StudentsService {
     this.requirePortalGuardian(input);
     this.assertPhotoSize(input.photoDataUrl);
     const details = this.pickDetails(input);
+    Object.assign(details, this.resolveClass(schoolId, input.course ?? "", input.division));
     const admissionNo = input.admissionNo.trim();
     await this.assertAdmissionNoAvailable(admissionNo, schoolId);
     try {
@@ -277,7 +311,6 @@ export class StudentsService {
           admissionNoKey: admissionKey(admissionNo),
           portalGuardianName: input.portalGuardianName!.trim(),
           guardianPhone: input.guardianPhone!.trim(),
-          course: input.course?.trim() ?? "",
           status: input.status === "Pending" ? "Pending" : "Active",
         },
       });
@@ -290,7 +323,7 @@ export class StudentsService {
 
   async update(id: string, input: StudentInput, schoolId?: string): Promise<Student> {
     this.validateInput(input);
-    const current = await this.prisma.student.findFirst({ where: { id, schoolId }, select: { id: true, schoolId: true } });
+    const current = await this.prisma.student.findFirst({ where: { id, schoolId }, select: { id: true, schoolId: true, course: true, division: true } });
     if (!current) throw new NotFoundException("Student not found");
     if (input.photoDataUrl && Buffer.byteLength(input.photoDataUrl, "utf8") > MAX_NEW_PHOTO_BYTES) {
       // Large photos saved before resizing was added may still be sent back unchanged when other fields are edited.
@@ -300,6 +333,9 @@ export class StudentsService {
     const admissionNo = input.admissionNo.trim();
     await this.assertAdmissionNoAvailable(admissionNo, current.schoolId ?? undefined, id);
     const details = this.pickDetails(input);
+    if (input.course !== undefined || input.division !== undefined) {
+      Object.assign(details, this.resolveClass(current.schoolId ?? undefined, input.course ?? current.course, input.division ?? current.division));
+    }
     try {
       const row = await this.prisma.student.update({
         where: { id: current.id },
@@ -310,7 +346,6 @@ export class StudentsService {
           admissionNoKey: admissionKey(admissionNo),
           portalGuardianName: input.portalGuardianName?.trim(),
           guardianPhone: input.guardianPhone?.trim(),
-          course: input.course?.trim(),
           status: input.status === "Pending" ? "Pending" : "Active",
         },
       });
@@ -318,6 +353,29 @@ export class StudentsService {
     } catch (error) {
       if (isUniqueViolation(error)) throw new BadRequestException("Admission number already exists");
       throw error;
+    }
+  }
+
+  /**
+   * Refuses to delete a student who still has fees, attendance, library loans or a bus seat, so those records are
+   * never left pointing at nobody. Such a student should be set to Inactive instead.
+   */
+  async assertCanDelete(id: string, schoolId?: string) {
+    const current = await this.prisma.student.findFirst({ where: { id, schoolId }, select: { id: true, name: true, schoolId: true } });
+    if (!current) throw new NotFoundException("Student not found");
+    const owner = current.schoolId ?? "";
+    const [fees, attendance, others] = await Promise.all([
+      this.prisma.fee.count({ where: { schoolId: current.schoolId, studentId: current.id } }),
+      this.prisma.attendanceRecord.count({ where: { schoolId: owner, studentId: current.id } }),
+      this.links.usages({ schoolId: owner, studentId: current.id }),
+    ]);
+    const usages = [
+      ...(fees ? [plural(fees, "fee invoice")] : []),
+      ...(attendance ? [plural(attendance, "attendance mark")] : []),
+      ...others,
+    ];
+    if (usages.length) {
+      throw new BadRequestException(`${current.name} has ${listUsages(usages)}, so the record can't be deleted. Set the status to Inactive instead.`);
     }
   }
 
@@ -370,8 +428,23 @@ export class StudentsService {
     if (clash) throw new BadRequestException("Admission number already exists");
   }
 
+  /** A class of the school and one of its divisions, in their stored spelling; "" for both when no class is chosen. */
+  private resolveClass(schoolId: string | undefined, course: unknown, division: unknown) {
+    if (typeof course !== "string" || !course.trim()) {
+      if (typeof division === "string" && division.trim()) throw new BadRequestException("Select the class before the division");
+      return { course: "", division: "" };
+    }
+    const resolved = this.coursesService.resolveClass(schoolId, course, division, "class / course");
+    return { course: resolved.courseName, division: resolved.division };
+  }
+
   private validateInput(input: StudentInput) {
     if (!input || typeof input !== "object") throw new BadRequestException("Student details are required");
+    if (input.dateOfBirth !== undefined && input.dateOfBirth !== "") {
+      if (typeof input.dateOfBirth !== "string" || !isIsoDate(input.dateOfBirth)) throw new BadRequestException("Date of birth must be a valid date");
+      if (input.dateOfBirth > todayIso()) throw new BadRequestException("Date of birth can't be in the future");
+      if (input.dateOfBirth < "1900-01-01") throw new BadRequestException("Date of birth must be after 1900");
+    }
     if (typeof input.name !== "string" || !input.name.trim()) throw new BadRequestException("Student name is required");
     if (typeof input.admissionNo !== "string" || !input.admissionNo.trim()) throw new BadRequestException("Admission number is required");
     if (input.admissionNo.trim().length > 60) throw new BadRequestException("Admission number must be 60 characters or fewer");

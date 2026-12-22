@@ -47,3 +47,9 @@ export function clearAdminSession() {
 export function clearTeacherSession() {
   for (const key of TEACHER_SESSION_KEYS) window.sessionStorage.removeItem(key);
 }
+
+/**
+ * Where the API is served. Set NEXT_PUBLIC_API_URL (for example in apps/web/.env.local) when the API is not on
+ * this machine's port 3008.
+ */
+export const API_BASE = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3008").replace(/\/+$/, "");

@@ -49,6 +49,13 @@ type School = Omit<SchoolInput, "adminPassword" | "adminEmail"> & {
   /** SHA-256 of a one-time "forgot password" token, and when it stops working. */
   passwordResetHash?: string;
   passwordResetExpiresAt?: string;
+  /** Raised on every password change or reset; sessions signed with an older value stop working. */
+  adminSessionVersion?: number;
+  /** false until the administrator opens the emailed link. Schools registered before this check have no value. */
+  emailVerified?: boolean;
+  /** SHA-256 of the one-time email verification token, and when it stops working. */
+  emailVerificationHash?: string;
+  emailVerificationExpiresAt?: string;
   logoDataUrl?: string;
   documentDesigns?: SchoolDocumentDesigns;
 };
@@ -60,6 +67,8 @@ export type SchoolAdminAccount = {
   email: string;
   passwordSalt: string;
   passwordHash: string;
+  sessionVersion: number;
+  emailVerified: boolean;
 };
 
 export type SchoolProfile = {
@@ -87,6 +96,7 @@ export const institutionTypes = ["School", "College", "University", "Training in
 const legacyInstitutionTypes = ["Other education institution"];
 
 const RESET_TOKEN_LIFETIME_MS = 30 * 60 * 1000;
+const VERIFICATION_TOKEN_LIFETIME_MS = 48 * 60 * 60 * 1000;
 
 function hashResetToken(token: string) {
   return createHash("sha256").update(token).digest("base64url");
@@ -112,6 +122,8 @@ function isSchool(value: unknown): value is School {
     && typeof record.city === "string"
     && typeof record.postalCode === "string"
     && typeof record.website === "string"
+    && (record.adminSessionVersion === undefined || (typeof record.adminSessionVersion === "number" && Number.isInteger(record.adminSessionVersion)))
+    && (record.emailVerified === undefined || typeof record.emailVerified === "boolean")
     && (record.logoDataUrl === undefined || typeof record.logoDataUrl === "string")
     && (record.documentDesigns === undefined || isSchoolDocumentDesigns(record.documentDesigns));
 }
@@ -168,7 +180,7 @@ export class SchoolsService implements OnModuleInit {
 
   async create(input: SchoolInput) {
     this.validateInput(input);
-    let result!: { id: string; institutionName: string; adminEmail: string; createdAt: string };
+    let result!: { id: string; institutionName: string; adminEmail: string; createdAt: string; verificationToken: string };
     const operation = this.mutationQueue.then(async () => {
       const adminEmail = input.adminEmail.trim().toLowerCase();
       if (this.schools.some((school) => school.adminEmail === adminEmail)) {
@@ -176,8 +188,12 @@ export class SchoolsService implements OnModuleInit {
       }
       const { adminPassword, ...schoolInput } = input;
       const passwordSalt = randomBytes(16).toString("base64url");
+      const verificationToken = randomBytes(32).toString("base64url");
       const school: School = {
         ...schoolInput,
+        emailVerified: false,
+        emailVerificationHash: hashResetToken(verificationToken),
+        emailVerificationExpiresAt: new Date(Date.now() + VERIFICATION_TOKEN_LIFETIME_MS).toISOString(),
         institutionName: input.institutionName.trim(),
         contactName: input.contactName.trim(),
         adminEmail,
@@ -203,6 +219,7 @@ export class SchoolsService implements OnModuleInit {
         institutionName: school.institutionName,
         adminEmail,
         createdAt: school.createdAt,
+        verificationToken,
       };
     });
     this.mutationQueue = operation.then(() => undefined, () => undefined);
@@ -211,9 +228,16 @@ export class SchoolsService implements OnModuleInit {
   }
 
   findAdminByEmail(email: string): SchoolAdminAccount | undefined {
-    const school = this.schools.find((record) => record.adminEmail === email.trim().toLowerCase()
+    return this.toAdminAccount(this.schools.find((record) => record.adminEmail === email.trim().toLowerCase()
       && typeof record.adminPasswordSalt === "string"
-      && typeof record.adminPasswordHash === "string");
+      && typeof record.adminPasswordHash === "string"));
+  }
+
+  findAdminBySchoolId(schoolId: string): SchoolAdminAccount | undefined {
+    return this.toAdminAccount(this.schools.find((record) => record.id === schoolId));
+  }
+
+  private toAdminAccount(school: School | undefined): SchoolAdminAccount | undefined {
     if (!school || !school.adminPasswordSalt || !school.adminPasswordHash || !school.adminEmail) return undefined;
     return {
       schoolId: school.id,
@@ -222,7 +246,40 @@ export class SchoolsService implements OnModuleInit {
       email: school.adminEmail,
       passwordSalt: school.adminPasswordSalt,
       passwordHash: school.adminPasswordHash,
+      sessionVersion: school.adminSessionVersion ?? 0,
+      emailVerified: school.emailVerified !== false,
     };
+  }
+
+  /** The current session version of a school's administrator, or undefined if the school is gone. */
+  adminSessionVersion(schoolId: string): number | undefined {
+    const school = this.schools.find((record) => record.id === schoolId);
+    return school ? school.adminSessionVersion ?? 0 : undefined;
+  }
+
+  /** Marks a school's administrator email as confirmed, from the token in the emailed link. */
+  async verifyAdminEmail(token: string) {
+    if (typeof token !== "string" || !/^[A-Za-z0-9_-]{20,100}$/.test(token)) {
+      throw new BadRequestException("This verification link is not valid.");
+    }
+    const tokenHash = hashResetToken(token);
+    let schoolName = "";
+    const operation = this.mutationQueue.then(async () => {
+      const index = this.schools.findIndex((school) => school.emailVerificationHash === tokenHash);
+      const current = this.schools[index];
+      if (index === -1 || !current.emailVerificationExpiresAt || Date.parse(current.emailVerificationExpiresAt) <= Date.now()) {
+        throw new BadRequestException("This verification link has expired or was already used. Register again or contact support.");
+      }
+      const { emailVerificationHash: _hash, emailVerificationExpiresAt: _expiry, ...rest } = current;
+      const next = [...this.schools];
+      next[index] = { ...rest, emailVerified: true };
+      await this.writeStore(next);
+      this.schools = next;
+      schoolName = current.institutionName;
+    });
+    this.mutationQueue = operation.then(() => undefined, () => undefined);
+    await operation;
+    return { verified: true, schoolName };
   }
 
   findPublicProfile(id: string): SchoolProfile {
@@ -291,6 +348,7 @@ export class SchoolsService implements OnModuleInit {
         ...current,
         adminPasswordSalt: passwordSalt,
         adminPasswordHash: scryptSync(newPassword, passwordSalt, 64).toString("base64url"),
+        adminSessionVersion: (current.adminSessionVersion ?? 0) + 1,
       };
       await this.writeStore(next);
       this.schools = next;
@@ -354,6 +412,7 @@ export class SchoolsService implements OnModuleInit {
         ...rest,
         adminPasswordSalt: passwordSalt,
         adminPasswordHash: scryptSync(newPassword, passwordSalt, 64).toString("base64url"),
+        adminSessionVersion: (rest.adminSessionVersion ?? 0) + 1,
       };
       await this.writeStore(next);
       this.schools = next;

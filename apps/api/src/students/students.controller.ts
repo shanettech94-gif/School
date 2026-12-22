@@ -63,6 +63,7 @@ export class StudentsController {
 
   @Delete(":id")
   async remove(@Param("id") id: string, @Req() request: AuthenticatedRequest) {
+    await this.studentsService.assertCanDelete(id, request.user.schoolId);
     await this.portalAccountsService.unlinkStudent(request.user.schoolId, id);
     return this.studentsService.remove(id, request.user.schoolId);
   }

@@ -3,7 +3,7 @@
 import { ArrowLeft, CalendarDays, Check, ClipboardCheck, Download, LogOut, Save } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { clearAdminSession, clearTeacherSession as clearStoredTeacherSession, readJson } from "@/lib/api";
+import { clearAdminSession, clearTeacherSession as clearStoredTeacherSession, readJson, API_BASE } from "@/lib/api";
 import styles from "./attendance.module.css";
 
 /** The class a register belongs to: the teacher's own class, or the one an administrator picked. */
@@ -103,9 +103,9 @@ export default function AttendanceWorkspace({ area }: { area: "teacher" | "admin
   /** Where requests go and with which login: the teacher's own routes, or the admin routes for the chosen class. */
   const requestContext = useCallback((path: "" | "/report") => {
     if (teacher) {
-      return { url: `http://localhost:3008/api/attendance${path}`, token: sessionStorage.getItem("educore-teacher-token"), admin: false };
+      return { url: `${API_BASE}/api/attendance${path}`, token: sessionStorage.getItem("educore-teacher-token"), admin: false };
     }
-    return { url: `http://localhost:3008/api/attendance/admin${path}`, token: window.localStorage.getItem("educore-admin-token"), admin: true };
+    return { url: `${API_BASE}/api/attendance/admin${path}`, token: window.localStorage.getItem("educore-admin-token"), admin: true };
   }, [teacher]);
 
   const handleUnauthorized = useCallback((admin: boolean) => {
@@ -176,7 +176,7 @@ export default function AttendanceWorkspace({ area }: { area: "teacher" | "admin
     if (!adminMode || classOptions.length) return;
     const token = window.localStorage.getItem("educore-admin-token");
     if (!token) return;
-    fetch("http://localhost:3008/api/courses", { headers: { Authorization: `Bearer ${token}` } })
+    fetch(`${API_BASE}/api/courses`, { headers: { Authorization: `Bearer ${token}` } })
       .then(async (response) => {
         if (response.status === 401) throw new Error(handleUnauthorized(true));
         const result = await readJson<CourseOption[]>(response);
@@ -207,7 +207,7 @@ export default function AttendanceWorkspace({ area }: { area: "teacher" | "admin
     setError("");
     setMessage("");
     try {
-      const response = await fetch("http://localhost:3008/api/teachers/auth/login", {
+      const response = await fetch(`${API_BASE}/api/teachers/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ employeeId: teacherCode.trim(), password }),

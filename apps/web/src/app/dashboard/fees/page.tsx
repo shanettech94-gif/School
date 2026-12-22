@@ -2,8 +2,8 @@
 
 import { ArrowDownToLine, ArrowLeft, ArrowUpRight, CircleDollarSign, Clock3, CreditCard, FileText, Plus, Printer, Search, WalletCards } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { clearAdminSession, readJson } from "@/lib/api";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { clearAdminSession, readJson, API_BASE } from "@/lib/api";
 import { jsPDF } from "jspdf";
 import { getDocumentDesigns, type DocumentDesign, type SchoolDocumentDesigns } from "../document-designs";
 import styles from "./fees.module.css";
@@ -575,7 +575,7 @@ export default function FeesPage() {
       expireSession();
       throw new Error("Your session expired. Please sign in again.");
     }
-    const response = await fetch(`http://localhost:3008/api/schools/${encodeURIComponent(schoolId)}`, {
+    const response = await fetch(`${API_BASE}/api/schools/${encodeURIComponent(schoolId)}`, {
       headers: { Authorization: `Bearer ${token}` },
     });
     if (response.status === 401) {
@@ -620,7 +620,7 @@ export default function FeesPage() {
       expireSession();
       throw new Error("Your session expired. Please sign in again.");
     }
-    const response = await fetch(`http://localhost:3008/api${path}`, { headers: { Authorization: `Bearer ${token}` }, signal });
+    const response = await fetch(`${API_BASE}/api${path}`, { headers: { Authorization: `Bearer ${token}` }, signal });
     if (response.status === 401) {
       expireSession();
       throw new Error("Your session expired. Please sign in again.");
@@ -756,7 +756,7 @@ export default function FeesPage() {
     setError("");
     setNotice("");
     try {
-      const response = await fetch("http://localhost:3008/api/fees", {
+      const response = await fetch(`${API_BASE}/api/fees`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: JSON.stringify({ ...feeForm, amount: Number(feeForm.amount) }),
@@ -804,7 +804,7 @@ export default function FeesPage() {
     setError("");
     setNotice("");
     try {
-      const response = await fetch(`http://localhost:3008/api/fees/${encodeURIComponent(paymentFee.id)}/payments`, {
+      const response = await fetch(`${API_BASE}/api/fees/${encodeURIComponent(paymentFee.id)}/payments`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: JSON.stringify({ ...paymentForm, amount: Number(paymentForm.amount) }),

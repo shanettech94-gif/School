@@ -2,6 +2,8 @@ import { BadRequestException, Injectable, NotFoundException, OnModuleInit } from
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { plural } from "../common/record-links";
+import { CoursesService } from "../courses/courses.service";
 
 type Scoped = { id: string; schoolId?: string; updated: string };
 
@@ -112,7 +114,24 @@ export class AcademicsService implements OnModuleInit {
   private data: AcademicStore = emptyStore();
   private mutationQueue: Promise<void> = Promise.resolve();
 
+  constructor(private readonly coursesService: CoursesService) {}
+
   async onModuleInit() {
+    const uses = (records: Array<Scoped & { courseName: string; division: string }>, schoolId: string, courseName: string, division?: string) =>
+      records.filter((record) => record.schoolId === schoolId && record.courseName === courseName
+        && (division === undefined || record.division === division)).length;
+    this.coursesService.links.register({ describe: (count) => plural(count, "subject"), count: ({ schoolId, courseName, division }) => uses(this.data.subjects, schoolId, courseName, division) });
+    this.coursesService.links.register({ describe: (count) => plural(count, "timetable lesson"), count: ({ schoolId, courseName, division }) => uses(this.data.timetable, schoolId, courseName, division) });
+    this.coursesService.links.register({ describe: (count) => plural(count, "exam"), count: ({ schoolId, courseName, division }) => uses(this.data.exams, schoolId, courseName, division) });
+    this.coursesService.registerRenamer("academics", async (schoolId, from, to) => {
+      const moves = <T extends Scoped & { courseName: string }>(records: T[]) =>
+        records.map((record) => record.schoolId === schoolId && record.courseName === from ? { ...record, courseName: to } : record);
+      if (![...this.data.subjects, ...this.data.timetable, ...this.data.exams].some((record) => record.schoolId === schoolId && record.courseName === from)) return;
+      await this.mutate((data) => ({
+        next: { ...data, subjects: moves(data.subjects), timetable: moves(data.timetable), exams: moves(data.exams) },
+        result: undefined,
+      }));
+    });
     await mkdir(this.dataDirectory, { recursive: true });
     try {
       const contents = await readFile(this.dataFile, "utf8");
@@ -238,7 +257,7 @@ export class AcademicsService implements OnModuleInit {
   }
 
   async createSubject(input: SubjectInput, schoolId?: string) {
-    this.validateSubject(input);
+    this.validateSubject(input, schoolId);
     return this.mutate((data) => {
       this.ensureUniqueSubject(data.subjects, input, schoolId);
       const subject: Subject = { ...input, id: this.id("SUB"), schoolId, ...this.normalizedSubject(input), updated: this.today() };
@@ -247,7 +266,7 @@ export class AcademicsService implements OnModuleInit {
   }
 
   async updateSubject(id: string, input: SubjectInput, schoolId?: string) {
-    this.validateSubject(input);
+    this.validateSubject(input, schoolId);
     return this.mutate((data) => {
       const index = data.subjects.findIndex((subject) => subject.id === id && this.owns(subject, schoolId));
       if (index < 0) throw new NotFoundException("Subject not found");
@@ -348,17 +367,24 @@ export class AcademicsService implements OnModuleInit {
     }
   }
 
-  private validateSubject(input: SubjectInput) {
+  private validateSubject(input: SubjectInput, schoolId?: string) {
     this.requireText(input.name, "Subject name", 120);
     this.requireText(input.code, "Subject code", 40);
     this.requireText(input.courseName, "Class/course", 120);
     if (typeof input.division !== "string" || input.division.length > 40) throw new BadRequestException("Division must be 40 characters or fewer");
+    // An empty division means the subject is taught in every division of the class.
+    if (input.division.trim()) {
+      this.useStoredClass(input, schoolId);
+    } else {
+      input.courseName = this.coursesService.resolveClass(schoolId, input.courseName, undefined, "class / course").courseName;
+    }
     if (typeof input.teacherId !== "string") throw new BadRequestException("Teacher selection is invalid");
   }
 
   private validateTimetable(input: TimetableInput, schoolId?: string) {
     this.requireText(input.courseName, "Class/course", 120);
     this.requireText(input.division, "Division", 40);
+    this.useStoredClass(input, schoolId);
     this.requireText(input.day, "Day", 20);
     if (!weekdays.includes(input.day)) throw new BadRequestException("Select a valid weekday");
     this.requireText(input.subjectId, "Subject", 64);
@@ -375,6 +401,7 @@ export class AcademicsService implements OnModuleInit {
     this.requireText(input.examType, "Exam type", 40);
     this.requireText(input.courseName, "Class/course", 120);
     this.requireText(input.division, "Division", 40);
+    this.useStoredClass(input, schoolId);
     this.requireText(input.subjectId, "Subject", 64);
     this.requireDate(input.examDate, "Exam date");
     this.requireTime(input.startTime, "Start time");
@@ -506,8 +533,15 @@ export class AcademicsService implements OnModuleInit {
     return records.filter((record) => this.owns(record, schoolId)).map((record) => ({ ...record }));
   }
 
+  /** Checks a class and division against the school's courses and switches them to the stored spelling. */
+  private useStoredClass(input: { courseName: string; division: string }, schoolId?: string) {
+    const resolved = this.coursesService.resolveClass(schoolId, input.courseName, input.division, "class / course");
+    input.courseName = resolved.courseName;
+    input.division = resolved.division;
+  }
+
   private owns(record: Scoped, schoolId?: string) {
-    return schoolId === undefined || record.schoolId === schoolId;
+    return record.schoolId === schoolId;
   }
 
   private requireText(value: unknown, field: string, maxLength: number) {
@@ -540,7 +574,7 @@ export class AcademicsService implements OnModuleInit {
   }
 
   private today() {
-    return new Date().toLocaleDateString();
+    return new Date().toISOString().slice(0, 10);
   }
 
   private async mutate<T>(change: (data: AcademicStore) => { next: AcademicStore; result: T }): Promise<T> {

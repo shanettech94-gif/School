@@ -21,6 +21,9 @@ export class AuthGuard implements CanActivate {
     if (user.role !== undefined) {
       throw new ForbiddenException("Portal and teacher accounts cannot access administrator services");
     }
+    if (!this.authService.isAdminSessionCurrent(user)) {
+      throw new UnauthorizedException("Your session has ended. Sign in again.");
+    }
     request.user = user;
     return true;
   }

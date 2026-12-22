@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { FormEvent, useState } from "react";
-import { apiErrorMessage, readJson } from "@/lib/api";
+import { apiErrorMessage, readJson, API_BASE } from "@/lib/api";
 import AuthFrame from "../signin/auth-frame";
 import styles from "../signin/signin.module.css";
 
@@ -17,7 +17,7 @@ export default function ForgotPasswordPage() {
     setError("");
     setSending(true);
     try {
-      const response = await fetch("http://localhost:3008/api/auth/forgot-password", {
+      const response = await fetch(`${API_BASE}/api/auth/forgot-password`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: email.trim() }),

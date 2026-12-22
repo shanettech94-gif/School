@@ -1,6 +1,6 @@
 "use client";
 
-import { clearAdminSession, readJson } from "@/lib/api";
+import { clearAdminSession, readJson, API_BASE } from "@/lib/api";
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -160,7 +160,7 @@ export default function ExaminationsPage() {
 
   const request = useCallback(async <T,>(path: string, init?: RequestInit): Promise<T> => {
     const token = window.localStorage.getItem("educore-admin-token") ?? "";
-    const response = await fetch(`http://localhost:3008/api${path}`, {
+    const response = await fetch(`${API_BASE}/api${path}`, {
       ...init,
       headers: {
         ...(init?.body ? { "Content-Type": "application/json" } : {}),
@@ -256,6 +256,7 @@ export default function ExaminationsPage() {
         && matchesStatus;
     })
     .sort((left, right) => left.examDate.localeCompare(right.examDate) || left.startTime.localeCompare(right.startTime)),
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- subjectName reads only data.subjects, listed here.
   [data.exams, data.subjects, search, yearFilter, classFilter, typeFilter, statusFilter, today, now]);
 
   const selectedCourse = courses.find((course) => course.name === examForm.courseName);

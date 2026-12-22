@@ -1,6 +1,7 @@
 "use client";
 
-import { readJson } from "@/lib/api";
+import Link from "next/link";
+import { readJson, API_BASE, clearAdminSession } from "@/lib/api";
 import {
   ArrowLeft,
   BookOpen,
@@ -14,7 +15,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import styles from "./academics.module.css";
 
 type Course = {
@@ -133,6 +134,7 @@ export default function AcademicsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
+  const toastTimer = useRef<number | undefined>(undefined);
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<Tab>("overview");
   const [courses, setCourses] = useState<Course[]>([]);
@@ -149,7 +151,7 @@ export default function AcademicsPage() {
 
   const request = useCallback(async <T,>(path: string, init?: RequestInit): Promise<T> => {
     const token = window.localStorage.getItem("educore-admin-token") ?? "";
-    const response = await fetch(`http://localhost:3008/api${path}`, {
+    const response = await fetch(`${API_BASE}/api${path}`, {
       ...init,
       headers: {
         ...(init?.body ? { "Content-Type": "application/json" } : {}),
@@ -158,11 +160,7 @@ export default function AcademicsPage() {
       },
     });
     if (response.status === 401) {
-      window.localStorage.removeItem("educore-admin-token");
-      window.localStorage.removeItem("educore-admin-email");
-      window.localStorage.removeItem("educore-admin-name");
-      window.localStorage.removeItem("educore-school-id");
-      window.localStorage.removeItem("educore-school-name");
+      clearAdminSession();
       router.replace("/signin");
       throw new Error("Session expired. Please sign in again.");
     }
@@ -208,9 +206,11 @@ export default function AcademicsPage() {
   ), [data.subjects, query]);
   const filteredTimetable = useMemo(() => data.timetable.filter((entry) =>
     `${entry.courseName} ${entry.division} ${entry.day} ${subjectName(entry.subjectId)} ${teacherName(entry.teacherId)}`.toLowerCase().includes(query.toLowerCase()),
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- subjectName/teacherName read only data.subjects and teachers, listed here.
   ), [data.timetable, query, data.subjects, teachers]);
   const filteredExams = useMemo(() => data.exams.filter((exam) =>
     `${exam.title} ${exam.examType} ${exam.courseName} ${exam.division} ${subjectName(exam.subjectId)}`.toLowerCase().includes(query.toLowerCase()),
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- subjectName/teacherName read only data.subjects and teachers, listed here.
   ), [data.exams, query, data.subjects]);
 
   function subjectName(id: string) {
@@ -261,7 +261,9 @@ export default function AcademicsPage() {
 
   function notify(message: string) {
     setToast(message);
-    window.setTimeout(() => setToast(""), 2600);
+    // One timer at a time, so an older toast's timer cannot hide a newer one; long messages stay longer.
+    if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(""), Math.max(2600, message.length * 60));
   }
 
   function newYear() {
@@ -512,7 +514,7 @@ export default function AcademicsPage() {
 
           {tab === "exams" && (
             <section className={styles.card}>
-              <p className={styles.emptyState}>Exams are added, edited and deleted on the <a href="/dashboard/examinations">Examinations page</a>. The edit button opens the exam there.</p>
+              <p className={styles.emptyState}>Exams are added, edited and deleted on the <Link href="/dashboard/examinations">Examinations page</Link>. The edit button opens the exam there.</p>
               <div className={styles.tableHead}><span>Exam</span><span>Class / subject</span><span>Date & time</span><span>Marks / venue</span><span>Actions</span></div>
               {[...filteredExams].sort((a, b) => a.examDate.localeCompare(b.examDate) || a.startTime.localeCompare(b.startTime)).map((exam) => <div className={styles.tableRow} key={exam.id}>
                 <div><strong>{exam.title}</strong><small>{exam.examType}</small></div>

@@ -1,7 +1,9 @@
 import { BadRequestException, Injectable, NotFoundException, OnModuleInit } from "@nestjs/common";
-import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { plural } from "../common/record-links";
+import { CoursesService } from "../courses/courses.service";
 
 export type TeacherInput = {
   name: string;
@@ -28,6 +30,9 @@ type Teacher = Omit<TeacherInput, "status" | "password"> & {
 };
 
 export type PublicTeacher = Omit<Teacher, "passwordSalt" | "passwordHash">;
+
+/** Teachers sign in with their employee ID alone, so an ID can belong to only one teacher across all schools. */
+const EMPLOYEE_ID_TAKEN = "This employee ID is already in use. Choose another (for example, add your school's initials, such as SJS-TCH-001).";
 
 function isTeacher(value: unknown): value is Teacher {
   if (!value || typeof value !== "object") return false;
@@ -57,7 +62,22 @@ export class TeachersService implements OnModuleInit {
   private teachers: Teacher[] = [];
   private mutationQueue: Promise<void> = Promise.resolve();
 
+  constructor(private readonly coursesService: CoursesService) {}
+
   async onModuleInit() {
+    this.coursesService.links.register({
+      describe: (count) => plural(count, "class teacher"),
+      count: ({ schoolId, courseName, division }) => this.teachers.filter((teacher) => teacher.schoolId === schoolId
+        && teacher.isClassTeacher && teacher.assignedClass === courseName
+        && (division === undefined || teacher.division === division)).length,
+    });
+    this.coursesService.registerRenamer("teachers", async (schoolId, from, to) => {
+      if (!this.teachers.some((teacher) => teacher.schoolId === schoolId && teacher.assignedClass === from)) return;
+      await this.mutate((current) => ({
+        next: current.map((teacher) => teacher.schoolId === schoolId && teacher.assignedClass === from ? { ...teacher, assignedClass: to } : teacher),
+        result: undefined,
+      }));
+    });
     await mkdir(this.dataDirectory, { recursive: true });
     try {
       const contents = await readFile(this.dataFile, "utf8");
@@ -89,12 +109,13 @@ export class TeachersService implements OnModuleInit {
 
   async create(input: TeacherInput, schoolId?: string): Promise<PublicTeacher> {
     this.validateInput(input);
+    this.resolveClass(input, schoolId);
     if (input.isClassTeacher && !input.password) {
       throw new BadRequestException("Set a password for the class teacher login");
     }
     return this.mutate((current) => {
-      if (current.some((teacher) => teacher.schoolId === schoolId && teacher.employeeId.toLowerCase() === input.employeeId.trim().toLowerCase())) {
-        throw new BadRequestException("Employee ID already exists");
+      if (current.some((teacher) => teacher.employeeId.toLowerCase() === input.employeeId.trim().toLowerCase())) {
+        throw new BadRequestException(EMPLOYEE_ID_TAKEN);
       }
       const { passwordSalt, passwordHash } = input.isClassTeacher ? this.hashPassword(input.password!) : {};
       const teacher: Teacher = {
@@ -112,7 +133,7 @@ export class TeachersService implements OnModuleInit {
         division: input.isClassTeacher ? input.division.trim() : "",
         ...(passwordSalt && passwordHash ? { passwordSalt, passwordHash } : {}),
         status: input.status === "Pending" ? "Pending" : "Active",
-        updated: new Date().toLocaleDateString(),
+        updated: new Date().toISOString().slice(0, 10),
       };
       return { next: [teacher, ...current], result: this.toPublicTeacher(teacher) };
     });
@@ -120,11 +141,12 @@ export class TeachersService implements OnModuleInit {
 
   async update(id: string, input: TeacherInput, schoolId?: string): Promise<PublicTeacher> {
     this.validateInput(input);
+    this.resolveClass(input, schoolId);
     return this.mutate((current) => {
       const index = current.findIndex((teacher) => teacher.id === id && (schoolId === undefined || teacher.schoolId === schoolId));
       if (index === -1) throw new NotFoundException("Teacher not found");
-      if (current.some((teacher) => teacher.schoolId === schoolId && teacher.id !== id && teacher.employeeId.toLowerCase() === input.employeeId.trim().toLowerCase())) {
-        throw new BadRequestException("Employee ID already exists");
+      if (current.some((teacher) => teacher.id !== id && teacher.employeeId.toLowerCase() === input.employeeId.trim().toLowerCase())) {
+        throw new BadRequestException(EMPLOYEE_ID_TAKEN);
       }
       if (input.isClassTeacher && !input.password && !current[index].passwordHash) {
         throw new BadRequestException("Set a password for the class teacher login");
@@ -145,12 +167,26 @@ export class TeachersService implements OnModuleInit {
         ...password,
         ...(input.isClassTeacher ? {} : { passwordSalt: undefined, passwordHash: undefined }),
         status: input.status === "Pending" ? "Pending" : "Active",
-        updated: new Date().toLocaleDateString(),
+        updated: new Date().toISOString().slice(0, 10),
       };
       const next = [...current];
       next[index] = teacher;
       return { next, result: this.toPublicTeacher(teacher) };
     });
+  }
+
+  /** The stored sign-in details of one teacher, for checking that a teacher session is still valid. */
+  findSignInRecord(id: string) {
+    const teacher = this.teachers.find((record) => record.id === id);
+    if (!teacher) return undefined;
+    return {
+      schoolId: teacher.schoolId,
+      status: teacher.status,
+      isClassTeacher: teacher.isClassTeacher === true,
+      assignedClass: teacher.assignedClass ?? "",
+      division: teacher.division ?? "",
+      passwordHash: teacher.passwordHash ? createHash("sha256").update(teacher.passwordHash).digest("base64url").slice(0, 22) : undefined,
+    };
   }
 
   authenticate(employeeId: string, password: string) {
@@ -182,6 +218,15 @@ export class TeachersService implements OnModuleInit {
       const [removed] = next.splice(index, 1);
       return { next, result: removed };
     });
+  }
+
+  /** A class teacher's class and division must be a real class of the school; stores them in their stored spelling. */
+  private resolveClass(input: TeacherInput, schoolId?: string) {
+    if (!input.isClassTeacher) return;
+    const resolved = this.coursesService.resolveClass(schoolId, input.assignedClass, input.division, "class assigned to this class teacher");
+    if (!resolved.division) throw new BadRequestException(`Add divisions to ${resolved.courseName} under Courses before assigning a class teacher`);
+    input.assignedClass = resolved.courseName;
+    input.division = resolved.division;
   }
 
   private validateInput(input: TeacherInput) {

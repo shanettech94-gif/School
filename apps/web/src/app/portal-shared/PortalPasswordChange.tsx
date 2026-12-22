@@ -4,7 +4,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { KeyRound } from "lucide-react";
 import { ThemeToggle } from "../theme";
-import { apiErrorMessage, readJson } from "@/lib/api";
+import { apiErrorMessage, readJson, API_BASE } from "@/lib/api";
 import styles from "./portal.module.css";
 
 export default function PortalPasswordChange() {
@@ -39,7 +39,7 @@ export default function PortalPasswordChange() {
     setSaving(true);
     try {
       const token = window.localStorage.getItem(`educore-${role}-token`) ?? "";
-      const response = await fetch("http://localhost:3008/api/portal-auth/change-password", {
+      const response = await fetch(`${API_BASE}/api/portal-auth/change-password`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({ currentPassword, newPassword }),

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Activity, BookOpen, CalendarDays, KeyRound, LogOut, WalletCards } from "lucide-react";
-import { apiErrorMessage, readJson } from "@/lib/api";
+import { apiErrorMessage, readJson, API_BASE } from "@/lib/api";
 import { ThemeToggle } from "../theme";
 import styles from "./portal.module.css";
 
@@ -129,7 +129,7 @@ export default function PortalDashboard({ role }: { role: PortalRole }) {
     const query = role === "parent" && selectedStudentId
       ? `?studentId=${encodeURIComponent(selectedStudentId)}${haveChildren ? "&children=0" : ""}`
       : "";
-    void fetch(`http://localhost:3008/api/portal/dashboard${query}`, {
+    void fetch(`${API_BASE}/api/portal/dashboard${query}`, {
       headers: { Authorization: `Bearer ${token}` },
     }).then(async (response) => {
       const result = await readJson<PortalPayload>(response);

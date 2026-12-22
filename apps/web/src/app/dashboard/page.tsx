@@ -1,6 +1,6 @@
 "use client";
 
-import { readJson } from "@/lib/api";
+import { readJson, API_BASE, clearAdminSession } from "@/lib/api";
 import {
   Users,
   GraduationCap,
@@ -163,16 +163,12 @@ export default function Dashboard() {
 
     async function loadOverview() {
       try {
-        const response = await fetch("http://localhost:3008/api/dashboard/overview", {
+        const response = await fetch(`${API_BASE}/api/dashboard/overview`, {
           headers: { Authorization: `Bearer ${token}` },
           signal: controller.signal,
         });
         if (response.status === 401) {
-          window.localStorage.removeItem("educore-admin-token");
-          window.localStorage.removeItem("educore-admin-email");
-          window.localStorage.removeItem("educore-admin-name");
-          window.localStorage.removeItem("educore-school-id");
-          window.localStorage.removeItem("educore-school-name");
+          clearAdminSession();
           router.replace("/signin");
           throw new Error("Your session expired. Please sign in again.");
         }
@@ -207,7 +203,7 @@ export default function Dashboard() {
     const params = new URLSearchParams({ page: String(rosterPage), pageSize: String(ROSTER_PAGE_SIZE), course: attendanceClass });
     setRosterLoading(true);
     setRosterError("");
-    fetch(`http://localhost:3008/api/dashboard/attendance-students?${params}`, {
+    fetch(`${API_BASE}/api/dashboard/attendance-students?${params}`, {
       headers: { Authorization: `Bearer ${token}` },
       signal: controller.signal,
     })

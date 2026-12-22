@@ -1,6 +1,6 @@
 "use client";
 
-import { apiErrorMessage, clearAdminSession, readJson } from "@/lib/api";
+import { apiErrorMessage, clearAdminSession, readJson, API_BASE } from "@/lib/api";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, KeyRound, Link2, LockKeyhole, RefreshCw, ShieldCheck, UserRound, Users } from "lucide-react";
@@ -88,7 +88,7 @@ export default function PortalAccountsPage() {
       router.replace("/signin");
       throw new Error("Sign in to continue.");
     }
-    const response = await fetch(`http://localhost:3008/api${path}`, { headers: { Authorization: `Bearer ${token}` }, signal });
+    const response = await fetch(`${API_BASE}/api${path}`, { headers: { Authorization: `Bearer ${token}` }, signal });
     if (response.status === 401) {
       clearAdminSession();
       router.replace("/signin");
@@ -285,7 +285,7 @@ export default function PortalAccountsPage() {
 
   async function request(path: string, method: string, body?: object): Promise<unknown> {
     const token = window.localStorage.getItem("educore-admin-token") ?? "";
-    const response = await fetch(`http://localhost:3008/api${path}`, {
+    const response = await fetch(`${API_BASE}/api${path}`, {
       method,
       headers: { Authorization: `Bearer ${token}`, ...(body ? { "Content-Type": "application/json" } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}),
